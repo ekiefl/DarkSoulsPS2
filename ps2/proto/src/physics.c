@@ -209,9 +209,11 @@ int phys_step(Body *bodies, int n, float dt)
         dt = 1 / 20.0f;
     int awake = 0;
     static int start;  /* round-robin: the bodies first in line for the query budget change every frame */
+    static unsigned wall_frame;  /* phase of the staggered wall rays */
     if (n > PHYS_MAX)
         n = PHYS_MAX;
     start = n ? (start + 1) % n : 0;
+    wall_frame++;
     for (int k = 0; k < n; k++) {
         int i = (start + k) % n;
         Body *b = &bodies[i];
@@ -260,7 +262,8 @@ int phys_step(Body *bodies, int n, float dt)
         /* every WALL_EVERY frames (staggered by body), from where the last ray ended: slow pieces skip it */
         if (!b->ray_age)
             memcpy(b->ray_o, c0, sizeof c0);
-        if (++b->ray_age < WALL_EVERY - (i % WALL_EVERY))
+        b->ray_age++;
+        if ((wall_frame + i) % WALL_EVERY)
             goto settle;
         b->ray_age = 0;
         memcpy(c0, b->ray_o, sizeof c0);
