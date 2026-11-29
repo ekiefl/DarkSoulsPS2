@@ -471,17 +471,24 @@ void loading_tick(int can_read)
                 tc_unpin();
                 top = 0;
                 unsigned char *k = keep;
+                unsigned kb = keep_bytes;
                 keep = 0;
                 int ok = read_file();
                 if (k)
-                    ui_free(k, keep_bytes);
+                    ui_free(k, kb);
+                if (!ok) {  /* the tables pointed into the old copy (or do not match): black screen only */
+                    if (keep)
+                        ui_free(keep, keep_bytes), keep = 0;
+                    H = 0;
+                    loading_stats.ram_kb = 0;
+                }
                 if (ok && icon_request(hint, 1) > 0)
                     icon_collect();
             }
             printf("loading: moved to the map pool at %u KB\n", base >> 10);
         }
         icon_collect();
-        if ((hint_t += dt) >= HINT_S && hint_next < 0 && !icon_reading) {
+        if (H && (hint_t += dt) >= HINT_S && hint_next < 0 && !icon_reading) {
             hint_t = 0;
             int nx = (hint + 1) % H->nhints;
             if (icon_request(nx, 0) > 0)
