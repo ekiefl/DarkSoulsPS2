@@ -1151,7 +1151,11 @@ static int gc_sweep(unsigned budget)
                 lrel(t->arr), lrel(t->node);
                 break;
             }
-            case GC_LCL: size = sizeof(LClosure) + sizeof(UpVal *) * ((LClosure *)o)->nups; break;
+            case GC_LCL: {
+                int nups = ((LClosure *)o)->nups;
+                size = sizeof(LClosure) + sizeof(UpVal *) * (nups ? nups : 1); /* as new_lclosure charged */
+                break;
+            }
             case GC_CCL: size = sizeof(CClosure); break;
             case GC_UPVAL: size = sizeof(UpVal); break;
             }
