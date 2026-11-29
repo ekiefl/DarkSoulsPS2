@@ -359,6 +359,12 @@ int item_icon_size(void) { return icon_size; }
 static void *icon_dst;
 int item_icon_read(int k, void *dst)
 {
+    /* a help-text read left behind by a menu closed mid-read (items_detail_free: nobody polls item_text_done any
+     * more) still holds the slot: collect it here so the HUD's icons are not locked out until the menu reopens.
+     * Its buffer is the menu's static one, so the late write is harmless; the reopened menu sees it failed. */
+    int r;
+    if (reading == 1 && xstate != 2 && pack_async_done(&r))
+        reading = 0, text_state = -1;
     if (k < 0 || k >= nicons || reading)
         return 0;
     if (!pack_read_async(&mp, icons_off + icons_data + k * icon_bytes, dst, icon_bytes))
