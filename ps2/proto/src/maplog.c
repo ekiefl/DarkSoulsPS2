@@ -158,7 +158,7 @@ void mp_log_frame(const FrameLog *lg, const float e[3], int drawn)
             }
             k += snprintf(line + k, sizeof line - k, " | on %u off", on);
             for (int r = 1; r <= D_NR; r++)
-                if (cnt[r])
+                if (cnt[r] && k < (int)sizeof line)  /* snprintf returns the untruncated length: stop once full */
                     k += snprintf(line + k, sizeof line - k, " %s %u/%u", r < D_NR ? mp_dbg_name[r] : "unseen", cnt[r],
                                   tris[r]);
             puts(line);
