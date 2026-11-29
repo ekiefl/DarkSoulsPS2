@@ -179,15 +179,43 @@ static void fly_remove(int j)
     fly[j] = fly[--nfly];
 }
 
+/* COL_TILE_ORPHAN: cancelled reads of a block turned off that were still landing; their pool blocks go back once they
+ * have (orphan_pump, every coltile_step) */
+static struct { int tk; void *buf; unsigned bytes; } orphan[CT_INFLIGHT];
+static int n_orphan;
+static void orphan_pump(void)
+{
+    int r;
+    for (int i = 0; i < n_orphan; i++)
+        if (pack_req_done(orphan[i].tk, &r)) {
+            mapstream_free(orphan[i].buf, gran(orphan[i].bytes));
+            orphan[i--] = orphan[--n_orphan];
+        }
+}
+
 void coltile_off(int b)
 {
     if (b < 0 || b >= COL_BLOCKS || !tb[b].on)
         return;
+    int left = 0;
     for (int j = nfly - 1; j >= 0; j--)
         if (fly[j].b == b) {
-            pack_req_cancel(tb[b].pg[fly[j].p].tk);  /* returns once nothing more can land in its buffer */
+            Page *p = &tb[b].pg[fly[j].p];
+            /* without waiting: pack_req_cancel held the frame until the read in flight stopped, 97-448 ms of the world
+             * step at a block's turn-off (ISO world_sprint, block 2 off, 2026-11-28), as mapstream_close did before
+             * MS_ORPHAN. Such a read keeps its pool block until it lands */
+            if (!COL_TILE_ORPHAN || n_orphan == CT_INFLIGHT) {
+                pack_req_cancel(p->tk);  /* returns once nothing more can land in its buffer */
+            } else if (!pack_req_cancel_async(p->tk)) {
+                orphan[n_orphan].tk = p->tk, orphan[n_orphan].buf = p->buf, orphan[n_orphan++].bytes = p->bytes;
+                coltile_stats.in_kb -= gran(p->bytes) >> 10;
+                p->buf = NULL, p->state = P_OUT, p->tk = 0;  /* (not freed below: the orphan has its pool block) */
+                left++;
+            }
             fly_remove(j);
         }
+    if (left)
+        printf("coltile: block %d off: %d reads in flight left to land\n", b, left);
     for (unsigned i = 0; i < tb[b].npg; i++)
         if (tb[b].pg[i].state != P_OUT)
             page_free(b, (int)i);
@@ -316,6 +344,7 @@ void coltile_step(const float feet[3])
         printf("coltile: %u KB in (%d pages, peak %u KB), %u reads %u KB, %u drops, %u no room, %u failed, %d in flight\n",
                coltile_stats.in_kb, coltile_stats.pages_in, coltile_stats.peak_kb, coltile_stats.reads,
                coltile_stats.read_kb, coltile_stats.drops, coltile_stats.noroom, coltile_stats.failed, nfly);
+    orphan_pump();
     collect();
     for (int b = 0; b < COL_BLOCKS; b++)  /* pages past the keep window go (one still reading goes once it lands) */
         for (unsigned i = 0; tb[b].on && i < tb[b].npg; i++)

@@ -54,6 +54,7 @@
  * MEDIA_CD            | off      | fallback | -DMEDIA_CD                                    | world  | #144  | mapstream.c mapstream_i.h   | CD streaming budgets on any disc (make MEDIA=cd)
  * BUMP_BAKED          | 1        | fallback | -DBUMP_BAKED=0                                | gfx    | #165  | bump.c        | relief baked at export; 0 = the runtime CLUT relief pass (make BUMP_BAKE=0)
  * COL_TILES           | 1        | fallback | -DCOL_TILES=0                                 | world  | #157  | coltile.h     | collision index and 16 m tiles streamed; 0 = collision.bin whole (make COL_TILES=0)
+ * COL_TILE_ORPHAN     | 1        | fallback | -DCOL_TILE_ORPHAN=0                           | world  | new   | coltile.h     | a turned-off block's tile reads in flight are cancelled without waiting; 0 = coltile_off waits for them
  * MAP_CHUNKS          | 1        | fallback | -DMAP_CHUNKS=0                                | world  | new   | mapfile.h     | map.bin / maptab / mapres / maptex / cells.bin read as chunk files (payload = the exporters' bytes); 0 = the files as exported (make MAP_CHUNKS=0 packs them so)
  * MAP_LZ4             | 0        | fallback | -DMAP_LZ4=1                                   | world  | new   | mslz.h        | streamed map items LZ4 (lzidx.bin, MS_PACKED decode); 0 = raw items, the ELF identical to before
  * WORLD_LITE_DIET     | 1        | fallback | -DWORLD_LITE_DIET=0                           | world  | #147  | world_i.h       | kept-only blocks hold collision and events only (make WORLD_LITE_DIET=0)
