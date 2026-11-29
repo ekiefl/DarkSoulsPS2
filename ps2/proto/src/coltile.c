@@ -189,6 +189,7 @@ static void orphan_pump(void)
     for (int i = 0; i < n_orphan; i++)
         if (pack_req_done(orphan[i].tk, &r)) {
             mapstream_free(orphan[i].buf, gran(orphan[i].bytes));
+            coltile_stats.in_kb -= gran(orphan[i].bytes) >> 10;
             orphan[i--] = orphan[--n_orphan];
         }
 }
@@ -201,14 +202,14 @@ void coltile_off(int b)
     for (int j = nfly - 1; j >= 0; j--)
         if (fly[j].b == b) {
             Page *p = &tb[b].pg[fly[j].p];
-            /* without waiting: pack_req_cancel held the frame until the read in flight stopped, 97-448 ms of the world
-             * step at a block's turn-off (ISO world_sprint, block 2 off, 2026-11-28), as mapstream_close did before
-             * MS_ORPHAN. Such a read keeps its pool block until it lands */
+            /* without waiting: the blocking cancel waits for the read's current page and its seek, 97-448 ms of the world
+             * step at a block's turn-off (ISO world_sprint, block 2 off, 2026-11-28). Such a read keeps its pool block
+             * until it lands */
             if (!COL_TILE_ORPHAN || n_orphan == CT_INFLIGHT) {
                 pack_req_cancel(p->tk);  /* returns once nothing more can land in its buffer */
             } else if (!pack_req_cancel_async(p->tk)) {
                 orphan[n_orphan].tk = p->tk, orphan[n_orphan].buf = p->buf, orphan[n_orphan++].bytes = p->bytes;
-                coltile_stats.in_kb -= gran(p->bytes) >> 10;
+                /* (in_kb counts it until orphan_pump frees it) */
                 p->buf = NULL, p->state = P_OUT, p->tk = 0;  /* (not freed below: the orphan has its pool block) */
                 left++;
             }
@@ -289,7 +290,9 @@ static int start(int b, int i, const float *f, int wanted)
                 if (!coltile_stats.noroom++ || !(coltile_stats.noroom & 63))
                     printf("coltile: no room for block %d page %d (%u bytes), %u KB of tiles in, %d pages (%u refusals)\n",
                            b, i, p->bytes, coltile_stats.in_kb, coltile_stats.pages_in, coltile_stats.noroom);
-                noroom_wait = CT_RETRY_FRAMES;
+                /* an orphan's pool block comes back once it lands (orphan_pump), which evict cannot hasten: ask
+                 * again next frame */
+                noroom_wait = n_orphan ? 0 : CT_RETRY_FRAMES;
             }
             return 0;
         }
