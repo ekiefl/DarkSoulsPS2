@@ -574,6 +574,11 @@ int mapstream_reading(int k)
  * 4 queued / reading (the disc), 5 settling */
 int mapstream_settling(void) { return ms_settling; }
 
+int mapstream_near_in(int k, unsigned c)
+{
+    return k >= 0 && k < MS_INST && ms_inst[k].ncell && ms_near_in(&ms_inst[k], c);
+}
+
 int mapstream_why(unsigned c)
 {
     const MsInst *m = &ms_inst[sel];

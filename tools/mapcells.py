@@ -204,6 +204,9 @@ CELLS_VIFPKT = 1  # cell table word 1, format flags: bit 0 = chunk streams are V
 CELLS_KEYS = 2
 # bit 2: map.bin texture entries carry their material class in flags bits 4-7 (tools/material.py, Polaris 2.1)
 CELLS_MATCLS = material.CELLS_FLAG
+# bit 3: some chunk stream of the block (map.bin or cells.bin) is narrow (mapchunks.chunk_streams MAP_NARROW / MAP_COL5);
+# an ELF without the narrow reads refuses the table (mapstream.h CELLS_KNOWN) instead of drawing them with wide strides
+CELLS_NARROW = 8
 NEAR_CUBE = os.environ.get("NEAR_CUBE", "1") == "1" and mapcfg.CHUNK_GRID == 32.0
 # Near cell blobs over NEAR_PART bytes are written as several parts (consecutive cell table entries, the later ones
 # marked CELL_PART in their near count): each part is a mapstream item of its own, so no near cell needs one big hole
@@ -348,4 +351,7 @@ def write_cells(cells, res, all_chunks, nres):
     if NEAR_CUBE:  # the cell keys after the entries (mapstream.h CELLS_KEYS / cell_near_d2)
         tab[4:8] = struct.pack("<I", CELLS_VIFPKT | CELLS_KEYS | CELLS_MATCLS | (VU1L.layout_hash() & 0xFFFFFF) << 8)
         tab += b"".join(struct.pack("<4h", *key, 0) for key, *_ in CELL_SIZES)
+    if mapchunks.NARROW_USED:  # after the near-part packets: a block whose only narrow chunks are near ones still has it
+        w1 = struct.unpack_from("<I", tab, 4)[0]
+        tab[4:8] = struct.pack("<I", w1 | CELLS_NARROW)
     return bytes(tab), bytes(cbin)

@@ -1,5 +1,5 @@
 """The map exporter's VU1 chunks: streams, indexed batches, VIF packets, chunk building, foliage thinning (2026-11-12, code moved as it was; tools/export_map.py runs it)."""
-import math, os, struct, sys
+import heapq, math, os, struct, sys
 import souls
 import texmap
 import export_normal
@@ -17,7 +17,22 @@ import mapgather
 # (map.c culls by 32 m cells too), then cut into full, compact batches (split_batch)
 
 
-def chunk_streams(ntri, pos, st, col, nv=0, idx=None):
+def pos_narrow(pos, n):
+    """n s16 x3 positions as s8 x3 (VIF V3-8 sign-extends), or None when a component is outside -127..127"""
+    if not NARROW:
+        return None
+    P = np.frombuffer(bytes(pos[:6 * n]), "<i2")
+    return P.astype(np.int8).tobytes() if int(np.abs(P.astype(np.int32)).max()) <= 127 else None
+
+
+def col_v45(col, n):
+    """n u8 x4 colours as V4-5 (u16: 5 bits r, g, b, alpha bit 1; the VIF expands a channel c to c << 3)"""
+    C = np.frombuffer(bytes(col[:4 * n]), np.uint8).reshape(n, 4).astype(np.uint16)
+    c = np.minimum(31, (C[:, :3] + 4) >> 3)
+    return (c[:, 0] | c[:, 1] << 5 | c[:, 2] << 10 | 0x8000).astype("<u2").tobytes()
+
+
+def chunk_streams(ntri, pos, st, col, nv=0, idx=None, opaque=False):
     """A chunk's vertex streams as one VIF packet (render rebuild PR 1): a code qword in front of each stream
     {NOP, NOP, STCYCL 3,1, UNPACK V3-16 n -> TOPS+7} / {NOP x 3, UNPACK V2-16 unsigned n -> TOPS+8} / {NOP x 3,
     UNPACK V4-8 unsigned n -> TOPS+9}, then the stream zero-padded to 16 bytes (zeros = VIF NOPs). vu1.c sends the whole
@@ -26,11 +41,21 @@ def chunk_streams(ntri, pos, st, col, nv=0, idx=None):
     Indexed chunks (nv vertices, idx: index_chunk): n = nv, the streams go to TOPS+8 / 9 / 10 (vu1mapi.vsm's header is
     8 qwords), then a fourth code qword {NOP x 2, STCYCL 1,1, UNPACK V4-8 unsigned ntri -> TOPS+8+3 nv} and the
     triangle stream (u8 x4 per triangle). +64 bytes per chunk.
+    Narrow forms (the EE reads each stream's format from its code word, vu1.h chunk_fmt): MAP_NARROW positions as
+    V3-8 signed when every component fits -127..127 and triangles as V3-8 unsigned (u8 x3); MAP_COL5 colour of opaque
+    chunks as V4-5. Either sets NARROW_USED (cell table CELLS_NARROW).
     Returns (bytes, [pos, st, col offsets in it])."""
+    global NARROW_USED
     n, a = (nv, MAPI_HDR) if nv else (3 * ntri, VU1L.MAP_HDR)
     assert 0 < n < 256, n
-    codes = ((0, 0, 0x01000103, 0x69008000 | a | n << 16), (0, 0, 0, 0x6500C000 | (a + 1) | n << 16),
-             (0, 0, 0, 0x6E00C000 | (a + 2) | n << 16))
+    codes = [(0, 0, 0x01000103, 0x69008000 | a | n << 16), (0, 0, 0, 0x6500C000 | (a + 1) | n << 16),
+             (0, 0, 0, 0x6E00C000 | (a + 2) | n << 16)]
+    p8 = pos_narrow(pos, n)
+    if p8 is not None:
+        pos, codes[0] = p8, (0, 0, 0x01000103, 0x6A008000 | a | n << 16)
+    if COL5 and opaque:
+        col, codes[2] = col_v45(col, n), (0, 0, 0, 0x6F008000 | (a + 2) | n << 16)
+    NARROW_USED |= p8 is not None or (COL5 and opaque) or bool(nv and NARROW)
     b, offs = bytearray(), []
     for arr, cw in zip((pos, st, col), codes):
         b += struct.pack("<4I", *cw)
@@ -39,8 +64,12 @@ def chunk_streams(ntri, pos, st, col, nv=0, idx=None):
         b.extend(b"\0" * (-len(b) % 16))
     if nv:
         assert MAPI_HDR + 3 * nv + ntri <= MAPI_IN_QW
-        b += struct.pack("<4I", 0, 0, 0x01000101, 0x6E00C000 | (MAPI_HDR + 3 * nv) | ntri << 16)
-        b += idx
+        if NARROW:
+            b += struct.pack("<4I", 0, 0, 0x01000101, 0x6A00C000 | (MAPI_HDR + 3 * nv) | ntri << 16)
+            b += np.frombuffer(bytes(idx[:4 * ntri]), np.uint8).reshape(ntri, 4)[:, :3].tobytes()
+        else:
+            b += struct.pack("<4I", 0, 0, 0x01000101, 0x6E00C000 | (MAPI_HDR + 3 * nv) | ntri << 16)
+            b += idx
         b.extend(b"\0" * (-len(b) % 16))
     return b, offs
 
@@ -50,16 +79,31 @@ def chunk_streams(ntri, pos, st, col, nv=0, idx=None):
 # other indexed PS2 renderers. Undead Burg west: 1.61 distinct corners per triangle, 45 -> ~28 bytes per triangle.
 # INDEXED=0: lists as before (A/B)
 INDEXED = os.environ.get("INDEXED", "1") == "1"
+# MAP_NARROW (default 1) / MAP_COL5 (default 0): the narrow stream forms of chunk_streams (both 0 = the wide streams,
+# byte-identical to the exports before them)
+NARROW = os.environ.get("MAP_NARROW", "1") == "1"
+COL5 = os.environ.get("MAP_COL5", "0") == "1"
+NARROW_USED = False  # set by chunk_streams when it emits 0x6A / 0x6F; reset per block by export_map.
+                     # A module flag works because the export is one process (no Pool in export_map / mapcells);
+                     # parallelising chunk_packet would need it returned per chunk instead
+
+
+def reset_narrow():
+    global NARROW_USED
+    NARROW_USED = False
+
+
 MAPI_HDR, MAPI_IN_QW = VU1L.MAPI_HDR, VU1L.MAP_IN_QW
 CLIPI_MAX = VU1L.CLIPI_MAX  # the most an indexed batch may take to be clipped on VU1 (vu1clip's indexed
                  # entry); bigger ones would be split on the EE near the camera (~1 ms a frame at the crossing), so they
                  # stay unindexed (little sharing anyway: about 2 vertices per triangle)
 
 
-def index_chunk(ntri, pos, st, col):
+def index_chunk(ntri, pos, st, col, opaque=False):
     """Unindexed corner streams -> (nv, pos, st, col, idx) with the distinct corners in first-use order (the count padded
     to a multiple of 3 with copies of the last one: vu1mapi transforms three per loop pass), or None when the chunk
-    does not fit vu1clip's indexed entry (CLIPI_MAX) or is no smaller."""
+    does not fit vu1clip's indexed entry (CLIPI_MAX) or is no smaller (sizes of the stream forms chunk_streams picks;
+    opaque as there)."""
     n = 3 * ntri
     P = np.frombuffer(bytes(pos[:6 * n]), np.uint8).reshape(n, 6)
     S = np.frombuffer(bytes(st[:4 * n]), np.uint8).reshape(n, 4)
@@ -78,7 +122,9 @@ def index_chunk(ntri, pos, st, col):
     idx = np.zeros((ntri, 4), np.uint8)
     idx[:, :3] = tri
     pad = lambda k: -(-k // 16) * 16
-    if pad(6 * nv) + 2 * pad(4 * nv) + pad(4 * ntri) + 16 >= pad(6 * n) + 2 * pad(4 * n):
+    ps = 3 if pos_narrow(pos, n) is not None else 6  # stream bytes per vertex / triangle (chunk_streams)
+    cs, ts = 2 if COL5 and opaque else 4, 3 if NARROW else 4
+    if pad(ps * nv) + pad(4 * nv) + pad(cs * nv) + pad(ts * ntri) + 16 >= pad(ps * n) + pad(4 * n) + pad(cs * n):
         return None
     return nv, P[src].tobytes(), S[src].tobytes(), C[src].tobytes(), idx.tobytes()
 
@@ -87,19 +133,24 @@ def index_chunk(ntri, pos, st, col):
 def chunk_packet(ti, fl, ntri, pos, st, col):
     """chunk_streams of one chunk tuple, indexed when it pays (index_chunk; never foliage) ->
     (bytes, offsets, ntri word for the chunk record: ntri | nv << 16)"""
-    ix = index_chunk(ntri, pos, st, col) if INDEXED and not fl & CHUNK_GRASS else None
-    if os.environ.get("CHUNK_STATS"):  # debugging: per chunk a line "texture flags tris P PS PC PSC nv bytes" (distinct
-        n = 3 * ntri                   # corners by position, + st, + colour, + both; indexed vertices; packet bytes)
+    opaque = not fl & (mapcfg.CHUNK_BLEND | mapcfg.CHUNK_ADD)  # MAP_COL5: V4-5 colour keeps no vertex alpha
+    ix = index_chunk(ntri, pos, st, col, opaque) if INDEXED and not fl & CHUNK_GRASS else None
+    if os.environ.get("CHUNK_STATS"):  # debugging: per chunk a line "texture flags tris P PS PC PSC nv bytes pmax stmin stmax" (distinct
+        n = 3 * ntri                   # corners by position, + st, + colour, + both; indexed vertices; packet bytes; largest |s16|
+                                       # position component; smallest / largest u16 st component)
         P, S, C = (np.frombuffer(bytes(x[:w * n]), np.uint8).reshape(n, w) for x, w in ((pos, 6), (st, 4), (col, 4)))
         u = lambda *a: len(np.unique(np.ascontiguousarray(np.concatenate(a, 1)), axis=0))
-        nb = len(chunk_streams(ntri, pos, st, col)[0] if ix is None else chunk_streams(ntri, *ix[1:4], ix[0], ix[4])[0])
+        pv, sv = (np.ascontiguousarray(x).view(t) for x, t in ((P, "<i2"), (S, "<u2")))
+        pmax, stmin, stmax = int(np.abs(pv.astype(np.int32)).max()), int(sv.min()), int(sv.max())
+        nb = len(chunk_streams(ntri, pos, st, col, opaque=opaque)[0] if ix is None else
+                 chunk_streams(ntri, *ix[1:4], ix[0], ix[4], opaque)[0])
         with open(os.environ["CHUNK_STATS"], "a") as f:
-            f.write(f"{ti} {fl} {ntri} {u(P)} {u(P, S)} {u(P, C)} {u(P, S, C)} {0 if ix is None else ix[0]} {nb}\n")
+            f.write(f"{ti} {fl} {ntri} {u(P)} {u(P, S)} {u(P, C)} {u(P, S, C)} {0 if ix is None else ix[0]} {nb} {pmax} {stmin} {stmax}\n")
     if ix is None:
-        pk, offs = chunk_streams(ntri, pos, st, col)
+        pk, offs = chunk_streams(ntri, pos, st, col, opaque=opaque)
         return pk, offs, ntri
     nv, p2, s2, c2, idx = ix
-    pk, offs = chunk_streams(ntri, p2, s2, c2, nv, idx)
+    pk, offs = chunk_streams(ntri, p2, s2, c2, nv, idx, opaque)
     return pk, offs, ntri | nv << 16
 
 
@@ -154,6 +205,68 @@ def split_batch(ks, cents):
     return split_batch(ks[:cut], cents) + split_batch(ks[cut:], cents)
 
 
+def grow_batches(ks, keys):
+    """Triangles of one group -> batches grown over shared corners (MAP_MESHLET=1, mirrors horizon.idx_batches' walk):
+    seed = the lowest unused triangle number; then, of the unused triangles sharing a corner with the batch, the one
+    adding the fewest new corners (ties: the lower triangle number; when none shares a corner, the lowest unused
+    triangle), until CHUNK_TRIS triangles or until that one would pass MESHLET_MAXV corners; repeat until every triangle
+    is used. Batches in creation order. (Stopping where no triangle shares a corner, as first written, made a short
+    batch of each small mesh: Burg block b's map.bin +27 %, cells.bin +65 %, 2026-11-29.) Integer corner ids only, so tools/mapx/chunks.c mx_grow_batches
+    returns the same lists.
+    ks: triangle numbers (int array), keys: (len(ks), 3) global vertex number per corner of each."""
+    order = np.argsort(ks, kind="stable")
+    tri = ks[order].tolist()
+    cor = [tuple(sorted(set(r))) for r in np.asarray(keys)[order].tolist()]  # distinct corners
+    at = {}  # corner -> triangles (local numbers, ascending)
+    for i, cs in enumerate(cor):
+        for c in cs:
+            at.setdefault(c, []).append(i)
+    n = len(tri)
+    used = [False] * n
+    out, seed = [], 0
+    while True:
+        while seed < n and used[seed]:
+            seed += 1
+        if seed == n:
+            return out
+        batch, have, cnt, heaps = [], set(), {}, ([], [], [], [])  # cnt: frontier triangle -> new corners (bucket)
+        i = seed
+        while True:
+            used[i] = True
+            batch.append(i)
+            cnt.pop(i, None)
+            for c in cor[i]:
+                if c in have:
+                    continue
+                have.add(c)
+                for j in at[c]:
+                    if used[j]:
+                        continue
+                    k = cnt[j] - 1 if j in cnt else sum(d not in have for d in cor[j])
+                    cnt[j] = k
+                    heapq.heappush(heaps[k], j)
+            if len(batch) == mapcfg.CHUNK_TRIS:
+                break
+            pick = None
+            for b, h in enumerate(heaps):
+                while h and (used[h[0]] or cnt.get(h[0]) != b):  # stale: used, or moved to a lower bucket
+                    heapq.heappop(h)
+                if h:
+                    pick = (b, h[0])
+                    break
+            if pick is None:  # no unused triangle shares a corner: the batch goes on at the lowest unused one
+                j = seed      # (a group's many small meshes would each make a short batch otherwise)
+                while j < n and used[j]:
+                    j += 1
+                if j == n:
+                    break
+                pick = (sum(d not in have for d in cor[j]), j)
+            if len(have) + pick[0] > mapcfg.MESHLET_MAXV:
+                break
+            i = pick[1]
+        out.append(np.array([tri[x] for x in batch], np.int64))
+
+
 def pos_scale(lo, hi, org):
     """Smallest power-of-two step (<= 1 m) that puts every offset from the chunk origin in s16 range."""
     m = max(max(abs(hi[a] - org[a]), abs(lo[a] - org[a])) for a in range(3))
@@ -168,6 +281,7 @@ CHUNK_DG = []  # build_chunks: draw-group set index per chunk (tools/drawgroups.
 CHUNK_PART = []  # build_chunks_c (PVS): (MSB part name, occluder) per chunk
 CHUNK_SRC = []  # build_chunks_c (PVS): per chunk the indices of its triangles in PVS_TRIS
 PVS_TRIS = [None]  # build_chunks_c (PVS): float32 (triangles, 3, 3) world positions of every input triangle
+CORNER_G = []  # tools/mapx/test_mapx.py sets [None]: build_chunks / build_chunks_c then keep the (triangles, 3) G
 PVS_ORDER = []  # STREAM + PVS: per chunk in map.bin / dg.bin order (index in build order, (cell key, 0 resident / 1 near) or None)
 CHUNK_ENT = []  # build_chunks: MSB entity id per chunk (0 = none): the part an event switches on / off (dg.bin DGM3)
 # TECH_DEBT event-5: pieces / objects whose entity id the map's events switch ((De)activate Object, Activate Map Part,
@@ -215,6 +329,8 @@ def build_chunks(meshes, verts, tris, uvs, textures, centre, fol, bkey=None, tce
     for ti, fv, vc, ft, tc, fl, lo, hi in meshes:
         fvt[ft:ft + tc] = fv
     G = T + fvt[:, None]  # global vertex per corner
+    if CORNER_G:
+        CORNER_G[0] = G
     P = np.array([v[0] for v in verts], np.float64).reshape(-1, 3)
     exact = all(type(x) is float for v in verts for x in v[0])
     if exact:
@@ -265,7 +381,8 @@ def build_chunks(meshes, verts, tris, uvs, textures, centre, fol, bkey=None, tce
     CHUNK_DG.clear()
     CHUNK_ENT.clear()
     for (ti, fl, cell, bk), ks in groups.items():
-        for part in split_batch(np.array([k for _, k in ks], np.int64), C):
+        kk = np.array([k for _, k in ks], np.int64)
+        for part in (grow_batches(kk, G[kk]) if mapcfg.MESHLET else split_batch(kk, C)):
             part = part.tolist()
             batches.append((ti, fl, part))
             export_normal.CHUNK_BUMP.append((bk, part) if bk else None)
@@ -470,6 +587,7 @@ def build_chunks_c(MX, entries, textures, centre, bkey, stream, draw_groups):
     arrs = [ti, fl, toff, woff, cpos, cw, wrgb, wa, wuv, tex, tuft, frank, fsize, tlev, tkey, dgv, entv, bkv, ce]
     arrs = [np.ascontiguousarray(x) for x in arrs]
     MX.mx_chunks_st_align(1 if mapcfg.ST_ALIGN else 0)
+    MX.mx_chunks_meshlet(1 if mapcfg.MESHLET else 0, mapcfg.MESHLET_MAXV)
     h = MX.mx_chunks_new(ne, *[x.ctypes.data for x in arrs[:15]], arrs[15].ctypes.data, arrs[16].ctypes.data,
                          arrs[17].ctypes.data, 1 if stream else 0, mapcfg.CHUNK_GRID, arrs[18].ctypes.data, GRASS_GRID,
                          min(1.0, (GRASS_D0 / GRASS_NEAR_D) ** 2), mapcfg.CHUNK_TRIS, export_normal.BUMP_MIN_GROUP, POS_MAX,
@@ -479,6 +597,11 @@ def build_chunks_c(MX, entries, textures, centre, bkey, stream, draw_groups):
     try:
         cnt = np.zeros(4, i64)
         nb = MX.mx_chunks_count(h, cnt.ctypes.data)
+        if nb == -2:
+            raise RuntimeError("mapx: grow alloc failed")
+        if CORNER_G:
+            CORNER_G[0] = np.zeros((nt, 3), i64)
+            MX.mx_chunks_corners(h, CORNER_G[0].ctypes.data)
         if nb < 0:
             return None  # a value out of range: the Python code asserts
         iv, flv, tag = np.zeros((max(nb, 1), 9), i32), np.zeros(max(nb, 1), i64), np.zeros((max(nb, 1), 4), i64)

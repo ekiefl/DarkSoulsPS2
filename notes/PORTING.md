@@ -803,7 +803,8 @@ area.
   linear in view z (clip w), max density = FogBank degRotW % (may exceed 100: saturates earlier; row 26 is 165 %),
   mixed in linear HDR before ToneMap_FS (`col *= gFC_ToneMap.x; col /= (y + col)` or the linear variant). The PS2
   fog colour = sRGB(min(1, linear(colRGB) x colA % x grayKeyValue / maxAdapredLum)): row 20 (114,114,110) -> (149,149,144).
-- **Area fog**: DSR uses the draw params of the collision part under the player. map.bin ('DSM3', header 80 B,
+- **Area fog**: DSR uses the draw params of the collision part under the player. map.bin (then 'DSM3'; the
+  current layout is the format docstring at the top of tools/export_map.py; header 80 B,
   u32 fog section offset at 72) has a fog section: rows {begin, end, max, rgb} (row 0 = main) + one u8 row per
   collision.bin triangle (numbered like export_collision.build: sub-parts in order, degenerate ones after its s16
   quantization dropped; count checked against col_tris() at runtime). main.c calls map_set_player(pl.pos) before

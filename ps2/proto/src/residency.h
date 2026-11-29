@@ -60,36 +60,36 @@
  * (both levels at their caps); world gate 0.71 % of all spots of every block (it gated the Burg blocks only before). Rows
  * marked "fit: held" are held at their caps. */
 #ifdef RES_BLOCK
-RES_BLOCK(m10_02_00_00, 3480, 1839) /* fit: held */
-RES_BLOCK(m10_01_00_00_w, 4350, 2267) /* fit: held */
-RES_BLOCK(m10_01_00_00_b, 4640, 2437) /* fit: held */
-RES_BLOCK(m10_01_00_00_p, 3770, 1988) /* fit: held */
+RES_BLOCK(m10_02_00_00, 3610, 1908)
+RES_BLOCK(m10_01_00_00_w, 4620, 2408)
+RES_BLOCK(m10_01_00_00_b, 4700, 2469)
+RES_BLOCK(m10_01_00_00_p, 4060, 2141)
 RES_BLOCK(m18_01_00_00_a, 4700, 2482)
 /* 2026-11-15: the rest of the Parish (seams with the Parish bridge, the bonfire block and Burg west: as the bonfire
  * block) and the Depths (the entry block at the Lower Burg's door: as the Parish bridge; the deep block alone in its MSB
  * with the entry block) */
-RES_BLOCK(m10_01_00_00_c, 4640, 2436) /* fit: held */
+RES_BLOCK(m10_01_00_00_c, 4700, 2468)
 RES_BLOCK(m10_00_00_00_a, 4700, 2479)
 RES_BLOCK(m10_00_00_00_b, 4700, 2482)
 /* Darkroot (2026-11-15): the garden entry block seams with the Parish's (as the Parish bridge), the rest are alone in
  * their MSB (ASSUMED until a world_budget.py pass over them) */
 RES_BLOCK(m12_00_00_00_e, 4700, 2479)
-RES_BLOCK(m12_00_00_00_g, 3720, 1965)
+RES_BLOCK(m12_00_00_00_g, 3870, 2044)
 RES_BLOCK(m12_00_00_00_m, 3440, 1817)
 RES_BLOCK(m12_00_00_00_w, 4700, 2482)
-RES_BLOCK(m12_00_00_00_x, 4620, 2440) /* fit: held */
+RES_BLOCK(m12_00_00_00_x, 4620, 2440)
 RES_BLOCK(m12_00_00_00_s, 4700, 2482)
 /* Sen's Fortress (2026-11-23): first export at the default row, then tools/budgetfit.py */
 RES_BLOCK(m15_00_00_00_a, 4700, 2483)
 RES_BLOCK(m15_00_00_00_b, 4700, 2483)
 /* Anor Londo (2026-11-23): first export at the default row, then tools/budgetfit.py */
 RES_BLOCK(m15_01_00_00_a, 4700, 2483)
-RES_BLOCK(m15_01_00_00_b, 3490, 1843) /* fit: held */
-RES_BLOCK(m15_01_00_00_c, 3500, 1849)
+RES_BLOCK(m15_01_00_00_b, 3860, 2038)
+RES_BLOCK(m15_01_00_00_c, 3890, 2055)
 RES_BLOCK(m15_01_00_00_d, 4700, 2483)
 RES_BLOCK(m15_01_00_00_e, 4700, 2483)
 RES_BLOCK(m15_01_00_00_f, 4700, 2483)
-RES_BLOCK(m15_01_00_00_g, 3430, 1812) /* fit: held */
+RES_BLOCK(m15_01_00_00_g, 3780, 1997)
 RES_BLOCK(m15_01_00_00_h, 4700, 2483)
 /* The Painted World (2026-11-23): first export at the default row, then tools/budgetfit.py */
 RES_BLOCK(m11_00_00_00_a, 4700, 2483)

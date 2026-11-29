@@ -108,7 +108,10 @@ CANOPY_H	env	2.5	tune	world	-	init	mapchunks.py	metres above the walkable ground
 CC	env	cc	config	world	-	init	geom_native.py horizon.py mapx_native.py simplify_native.py	-
 CELL	env	2	tune	world	-	init	export_collision.py	-
 CHUNK_GRID	env	32.0	tune	world	-	init	mapcfg.py	metres: triangles are grouped by the grid cell of their centroid
-CHUNK_STATS	env	unset	debug	world	1	#170	mapchunks.py	debugging: per chunk a line "texture flags tris P PS PC PSC nv bytes" (distinct
+CHUNK_STATS	env	unset	debug	world	1	#170	mapchunks.py	debugging: per chunk a line "texture flags tris P PS PC PSC nv bytes pmax stmin stmax" (tools/chunkstats.py summarises it; distinct
+MAP_MESHLET	env	1	flag	world	0	new	mapcfg.py mapchunks.py	connectivity-grown batches (grow_batches) instead of split_batch median cuts
+MAP_NARROW	env	1	flag	world	0	new	mapchunks.py	V3-8 triangle indices and V3-8 positions (chunks whose s16 offsets fit -128..127); sets CELLS_NARROW
+MAP_COL5	env	0	flag	world	0	new	mapchunks.py	V4-5 vertex colour on opaque chunks (lossy; off until Ame's A/B)
 COL_TILE	env	16	tune	world	-	#157	export_collision.py	-
 COL_TILES	env	1	flag	world	0	#157	world_budget.py	world.c / coltile.c (Makefile COL_TILES)
 COL_V1	env	unset	opt	world	-	#138	export_collision.py	DCOL v2 (write_v2), the default; COL_V1=1: the old layout
@@ -392,6 +395,9 @@ DISC_ALIGN	env	1	flag	io	0	new	discalign.py iso9660.py	the same for the tools: d
 MAP_CHUNKS	make	1	flag	world	0	new	recipe.toml	map.bin and the files split from it packed as chunk files (tools/mapwrap.py, src/mapfile.h); 0 = stored as exported, with an ELF built the same way
 MAP_CHUNKS	env	1	flag	world	0	new	mapwrap.py pack.py discalign.py	the same for the tools: pack.py stores the files unwrapped, discalign.py places parts from the entry's start
 MAP_LZ4	make	0	flag	world	0	new	recipe.toml	World block packs' streamed map items as LZ4 frames (tools/lz4items.py, src/mslz.c; TECH_DEBT stream-lz4): ISO A/B iso_burg_taurus 2026-11-28 map disc MB -22 %, seeks / late(disc) / frame time flat, world_budget --strict 1.51 % over (needs BLOCKREPORT_STRICT=0 until refit); 0 = raw, as before, with an ELF built the same way
+MAP_MESHLET	make	1	flag	world	0	new	recipe.toml	passed to the map step (export_map.py, stepcache keys on it): batches grown over shared corners (tools/mapchunks.py grow_batches); 0 = split_batch median cuts, as before
+MAP_NARROW	make	1	flag	world	0	new	recipe.toml	passed to the map step (export_map.py, stepcache keys on it): narrow chunk streams, V3-8 triangles and positions (tools/mapchunks.py chunk_streams; cell table CELLS_NARROW); 0 = wide streams, as before
+MAP_COL5	make	0	flag	world	0	new	recipe.toml	passed to the map step: V4-5 vertex colour on opaque chunks (tools/mapchunks.py chunk_streams; lossy, off until Ame's A/B); 0 = V4-8, as before
 MAP_LZ4	env	0	flag	world	0	new	world_budget.py	the same for the budget tool: slots counted with their in-place slack, lzidx.bin in the lite set, disc rows packed
 LZ4_OPT	env	0	opt	tools	0	new	lz4items.py	1 = lz4opt compressor (tools/lz4hc/lz4opt.c)
 LZ4_STORE	env	0	debug	tools	0	new	lz4items.py	1 = every frame stored raw (test packs for the read path)

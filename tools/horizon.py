@@ -131,6 +131,7 @@ ST = os.environ.get("HZN_ST", "0") == "1"  # write the (zero) st stream too (A/B
 # indexed batches (HZN_IDX=0: lists, the old file): each distinct vertex once (6 + 4 bytes) plus u8x4 per triangle,
 # ~18-19 bytes a triangle against ~36 (horizon meshes share fewer vertices than closed ones), about twice the triangles
 IDX = os.environ.get("HZN_IDX", "1") == "1"
+import mapstreams  # decoder of the exported chunks' vertex streams
 from vu1layout import L as VU1L  # the VU1 memory contract (tools/vu1/layout.py, Polaris 1.5)
 MAPI_HDR, CLIPI_MAX = VU1L.MAPI_HDR, VU1L.CLIPI_MAX
 IDX_TRIS = VU1L.IDX_TRIS
@@ -211,10 +212,11 @@ def coarse_tris(b):
         if ce[8] & 0x80000000:  # a later near part (no resident chunks)
             continue
         for j in range(ce[9], ce[9] + ce[10]):
-            ti, fl, ntri, po, so, co = struct.unpack_from("<iII3I", b, chunk_off + 64 * j)
+            rec = struct.unpack_from(mapstreams.REC_FMT, b, chunk_off + 64 * j)
+            ti, fl, ntri = rec[:3]
             if fl & (CHUNK_BLEND | CHUNK_SKY):
                 continue
-            mn_mx_org_step = struct.unpack_from("<10f", b, chunk_off + 64 * j + 24)
+            mn_mx_org_step = rec[6:]
             crown = bool(fl & CHUNK_GRASS)
             if crown:  # foliage: only what stands CROWN_H above every walkable spot around it (a tree's crown)
                 lo, hi = np.array(mn_mx_org_step[0:3]), np.array(mn_mx_org_step[3:6])
@@ -229,13 +231,12 @@ def coarse_tris(b):
             n = 3 * ntri
             # an indexed chunk (nv > 0) stores nv distinct corners, then a u8 x4 triangle stream after its own VIF code
             # qword (map.c CHUNK_IDX); expand it to one entry per corner like an unindexed chunk
-            corner = np.frombuffer(b, np.uint8, 4 * ntri, co + ((4 * nv + 15) & ~15) + 16).reshape(-1, 4)[:, :3] \
-                .ravel().astype(np.int64) if nv else slice(None)
-            m = nv or n
-            p = np.frombuffer(b, np.int16, 3 * m, po).reshape(-1, 3)[corner].astype(np.float64) * step + org
-            st = np.frombuffer(b, np.uint16, 2 * m, so).reshape(-1, 2)[corner].astype(np.float64) / \
-                (1024.0 if fl & CHUNK_ST1K else 4096.0)
-            col = np.frombuffer(b, np.uint8, 4 * m, co).reshape(-1, 4)[corner][:, :3].astype(np.float64)
+            # the streams' formats come from their VIF code words (MAP_NARROW / MAP_COL5 narrow forms): mapstreams
+            P_, S_, C_, I_ = mapstreams.decode_streams(b, rec)
+            corner = I_.ravel() if nv else slice(None)
+            p = P_[corner].astype(np.float64) * step + org
+            st = S_[corner].astype(np.float64) / (1024.0 if fl & CHUNK_ST1K else 4096.0)
+            col = C_[corner][:, :3].astype(np.float64)
             if ti not in tex:
                 tex[ti] = texture_rgba(b, tex_off, ti) if ti >= 0 else None
             img = tex[ti]

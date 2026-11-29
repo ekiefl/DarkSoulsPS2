@@ -55,6 +55,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import horizon  # noqa: E402
+import mapstreams  # noqa: E402
 
 ON = os.environ.get("FARPANO", "1") == "1"
 # The panorama's cell. ASSUMED 0.75 degrees (7 pixels of the port's 43 degree view): Ame, 2026-11-14: "it doesn't
@@ -99,13 +100,10 @@ def hzn_tris(path):
         _ti, fl, nw, po, _so, co = struct.unpack_from("<iII3I", b, off + 64 * i)
         t, nv = nw & 0xFFFF, nw >> 16
         org, step = np.array(struct.unpack_from("<3f", b, off + 64 * i + 48)), struct.unpack_from("<f", b, off + 64 * i + 60)[0]
-        if nv:
-            ix = np.frombuffer(b, np.uint8, t * 4, co + -(-4 * nv // 16) * 16 + 16).reshape(t, 4)[:, :3]
-            pv = np.frombuffer(b, np.int16, nv * 3, po).reshape(nv, 3)[ix]
-            cv = np.frombuffer(b, np.uint8, nv * 4, co).reshape(nv, 4)[ix]
-        else:
-            pv = np.frombuffer(b, np.int16, t * 9, po).reshape(t, 3, 3)
-            cv = np.frombuffer(b, np.uint8, t * 12, co).reshape(t, 3, 4)
+        pv, _, cv, ix = mapstreams.decode_streams(b, struct.unpack_from(mapstreams.REC_FMT, b, off + 64 * i), st=False)
+        if ix is not None:
+            pv, cv = pv[ix], cv[ix]
+        pv, cv = pv.reshape(t, 3, 3), cv.reshape(t, 3, 4)
         Ps.append(org + step * pv.astype(np.float64)), Cs.append(cv[..., :3].astype(np.float64))
         Ss.append(np.full(t, fl >> 16 & 0xFF, np.int64))
     if not Ps:

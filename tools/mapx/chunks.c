@@ -46,6 +46,7 @@ typedef struct mx_chunks {
     batch *b;
     long long ntri, nvert;
     long long *bt;       /* triangles of every batch, in batch order */
+    long long *G;        /* per corner (triangle number, 0-2) its welded vertex (mx_chunks_corners) */
     unsigned char *pos, *st, *col;  /* padded streams, batch after batch */
     long long *pos_off, *st_off, *col_off;  /* nb + 1 */
     double err;
@@ -120,19 +121,181 @@ static void split_batch(long long *ks, long long *tmp, long long n, long long ba
     split_batch(ks + cut, tmp, n - cut, base + cut, C, ct, p);
 }
 
+/* ---- grow_batches (MAP_MESHLET=1, tools/mapchunks.py grow_batches) ---- */
+static int g_meshlet, g_meshlet_maxv = 90;  /* mx_chunks_meshlet: set by the caller before mx_chunks_new */
+static long long g_grow_ct = 54;              /* CHUNK_TRIS: mx_chunks_new's chunk_tris */
+MX_API void mx_chunks_meshlet(int on, int maxv) { g_meshlet = on, g_meshlet_maxv = maxv; }
+
+static int cmp_ll2(const void *a, const void *b)  /* (key, index) pairs, lexicographic */
+{
+    const long long *x = a, *y = b;
+    return x[0] != y[0] ? (x[0] < y[0] ? -1 : 1) : (x[1] < y[1] ? -1 : x[1] > y[1]);
+}
+
+/* ks[0..n) with keys (n, 3) corner ids -> out: the triangle numbers in batch order, starts: each batch's offset in
+   out; returns the batch count, -1 when an allocation fails. Seed = the lowest unused triangle number, then the
+   frontier triangle (unused, sharing a corner with the batch) adding the fewest new corners, ties to the lower
+   number (frontier empty: the lowest unused triangle), until g_grow_ct triangles or until that one would pass maxv
+   corners. Python's
+   per-bucket heaps pick the same (fewest new corners, lowest number) as the scan here. */
+static long long mx_grow_batches(const long long *ks, long long n, const long long *keys, long long maxv,
+                                 long long *out, long long *starts)
+{
+    if (n <= 0)
+        return 0;
+    long long *pr = malloc(sizeof(long long) * 2 * 3 * (size_t)n), *tri = malloc(sizeof(long long) * (size_t)n);
+    long long *cid = malloc(sizeof(long long) * 3 * (size_t)n), *at = malloc(sizeof(long long) * 3 * (size_t)n);
+    long long *aoff = malloc(sizeof(long long) * (3 * (size_t)n + 1)), *fr = malloc(sizeof(long long) * (size_t)n);
+    long long *hv = malloc(sizeof(long long) * 3 * (size_t)n), *cnt = malloc(sizeof(long long) * (size_t)n);
+    int *ncor = malloc(sizeof(int) * (size_t)n);
+    char *used = calloc((size_t)n, 1), *have = calloc(3 * (size_t)n, 1);
+    long long nb = -1;
+    if (!pr || !tri || !cid || !at || !aoff || !fr || !hv || !cnt || !ncor || !used || !have)
+        goto done;
+    /* local numbers in ascending triangle number (np.argsort; the numbers are distinct) */
+    for (long long i = 0; i < n; i++)
+        pr[2 * i] = ks[i], pr[2 * i + 1] = i;
+    qsort(pr, (size_t)n, 2 * sizeof(long long), cmp_ll2);
+    long long *src = fr;  /* scratch: the input row of each local triangle */
+    for (long long x = 0; x < n; x++)
+        tri[x] = pr[2 * x], src[x] = pr[2 * x + 1];
+    /* distinct corners per triangle, then (corner, triangle) pairs sorted -> local corner ids and their triangles */
+    long long np_ = 0;
+    for (long long x = 0; x < n; x++) {
+        const long long *r = keys + 3 * src[x];
+        int m = 0;
+        for (int q = 0; q < 3; q++) {
+            int dup = 0;
+            for (int u = 0; u < q; u++)
+                dup |= r[u] == r[q];
+            if (!dup)
+                pr[2 * np_] = r[q], pr[2 * np_ + 1] = x, np_++, m++;
+        }
+        ncor[x] = m;
+    }
+    qsort(pr, (size_t)np_, 2 * sizeof(long long), cmp_ll2);
+    long long nuc = 0;
+    memset(ncor, 0, sizeof(int) * (size_t)n);  /* counted again as the ids are written */
+    for (long long p = 0; p < np_; p++) {
+        if (!p || pr[2 * p] != pr[2 * p - 2])
+            aoff[nuc++] = p;
+        long long x = pr[2 * p + 1];
+        at[p] = x;
+        cid[3 * x + ncor[x]++] = nuc - 1;
+    }
+    aoff[nuc] = np_;
+    for (long long x = 0; x < n; x++)
+        cnt[x] = -1;  /* -1: not in the frontier; else the new corners it would add */
+    long long no = 0, seed = 0;
+    nb = 0;
+    for (;;) {
+        while (seed < n && used[seed])
+            seed++;
+        if (seed == n)
+            break;
+        starts[nb++] = no;
+        long long nfr = 0, nhv = 0, bl = 0, i = seed;
+        for (;;) {
+            used[i] = 1, out[no++] = tri[i], bl++, cnt[i] = -1;
+            for (int q = 0; q < ncor[i]; q++) {
+                long long c = cid[3 * i + q];
+                if (have[c])
+                    continue;
+                have[c] = 1, hv[nhv++] = c;
+                for (long long a = aoff[c]; a < aoff[c + 1]; a++) {
+                    long long j = at[a];
+                    if (used[j])
+                        continue;
+                    if (cnt[j] >= 0) {
+                        cnt[j]--;
+                    } else {
+                        long long k = 0;
+                        for (int u = 0; u < ncor[j]; u++)
+                            k += !have[cid[3 * j + u]];
+                        cnt[j] = k, fr[nfr++] = j;
+                    }
+                }
+            }
+            if (bl == g_grow_ct)
+                break;
+            long long best = -1, w = 0;
+            for (long long f = 0; f < nfr; f++) {  /* the frontier, used ones dropped */
+                long long j = fr[f];
+                if (used[j])
+                    continue;
+                fr[w++] = j;
+                if (best < 0 || cnt[j] < cnt[best] || (cnt[j] == cnt[best] && j < best))
+                    best = j;
+            }
+            nfr = w;
+            long long add = best >= 0 ? cnt[best] : 0;
+            if (best < 0) {  /* no unused triangle shares a corner: go on at the lowest unused one (as Python) */
+                long long j = seed;
+                while (j < n && used[j])
+                    j++;
+                if (j == n)
+                    break;
+                best = j;
+                for (int u = 0; u < ncor[j]; u++)
+                    add += !have[cid[3 * j + u]];
+            }
+            if (nhv + add > maxv)
+                break;
+            i = best;
+        }
+        for (long long f = 0; f < nfr; f++)
+            cnt[fr[f]] = -1;
+        for (long long u = 0; u < nhv; u++)
+            have[hv[u]] = 0;
+    }
+done:
+    free(pr), free(tri), free(cid), free(at), free(aoff), free(fr), free(hv), free(cnt), free(ncor), free(used), free(have);
+    return nb;
+}
+
+/* a group's triangles ks[0..n) (at position base of the whole list) -> grown batches: ks rewritten in batch order,
+   parts appended as split_batch does; on a failed allocation one part, *fail set */
+static void grow_group(long long *ks, long long *tmp, long long n, long long base, const long long *G, long long maxv,
+                       parts *p, char *fail)
+{
+    long long *keys = malloc(sizeof(long long) * 3 * (size_t)(n ? n : 1)), *st = malloc(sizeof(long long) * (size_t)(n ? n : 1));
+    long long nb = -1;
+    if (keys && st) {
+        for (long long i = 0; i < n; i++)
+            for (int q = 0; q < 3; q++)
+                keys[3 * i + q] = G[3 * ks[i] + q];
+        nb = mx_grow_batches(ks, n, keys, maxv, tmp, st);
+    }
+    if (nb < 0) {
+        *fail = 1;
+        parts_add(p, base);
+    } else {
+        memcpy(ks, tmp, sizeof(long long) * (size_t)n);
+        for (long long b = 0; b < nb; b++)
+            parts_add(p, base + st[b]);
+    }
+    free(keys), free(st);
+}
+
 typedef struct {
     long long *bt, *tmp;
     const long long *ocnt;
     const double *C;
     int ct;
     parts *gp;
+    const long long *G;
+    int meshlet, maxv;
+    char *gfail;  /* per group: grow_group's allocation failed */
 } spctx;
 
 static void sp_group(void *vc, long long o)
 {
     spctx *c = vc;
     long long s = c->ocnt[o], n = c->ocnt[o + 1] - s;
-    split_batch(c->bt + s, c->tmp + s, n, s, c->C, c->ct, c->gp + o);
+    if (c->meshlet)
+        grow_group(c->bt + s, c->tmp + s, n, s, c->G, c->maxv, c->gp + o, c->gfail + o);
+    else
+        split_batch(c->bt + s, c->tmp + s, n, s, c->C, c->ct, c->gp + o);
 }
 
 /* ---- flatten, an entry at a time (threads): sort its corners, number the unique ones, then (fl_fill, after the
@@ -613,8 +776,14 @@ MX_API mx_chunks *mx_chunks_new(int ne, const int *e_ti, const long long *e_fl, 
     h->b = MX_NEW(batch, capb);
     long long *tmp = MX_NEW(long long, nt ? nt : 1);
     parts *gp = MX_ZNEW(parts, no ? no : 1);
-    spctx spc = {h->bt, tmp, ocnt, C, chunk_tris, gp};
+    char *gfail = MX_ZNEW(char, no ? no : 1);
+    g_grow_ct = chunk_tris;
+    spctx spc = {h->bt, tmp, ocnt, C, chunk_tris, gp, G, g_meshlet, g_meshlet_maxv, gfail};
     mx_parallel_for(no, sp_group, &spc);  /* groups split apart (their triangles, scratch and parts are their own) */
+    int grow_fail = 0;
+    for (long long o = 0; o < no; o++)
+        grow_fail |= gfail[o];
+    free(gfail);
     for (long long o = 0; o < no; o++) {
         parts p = gp[o];
         long long s = ocnt[o], n = ocnt[o + 1] - s;
@@ -806,14 +975,23 @@ MX_API mx_chunks *mx_chunks_new(int ne, const int *e_ti, const long long *e_fl, 
     }
     free(berr), free(bbad);
     h->err = err;
-    free(PC), free(CG), free(cb), free(Q), free(G), free(P), free(UV), free(VC), free(C);
+    free(PC), free(CG), free(cb), free(Q), free(P), free(UV), free(VC), free(C);
+    h->G = G;
     if (bad) {  /* out of range: the Python code's asserts say which */
         h->nb = -1;
     }
+    if (grow_fail)
+        h->nb = -2;
     return h;
 }
 
-/* -1: a stream value out of range (run the Python code for its assert) */
+/* per corner its welded vertex number, 3 * ntri (build_chunks' G = T + first vertex of the mesh) */
+MX_API void mx_chunks_corners(const mx_chunks *h, long long *out)
+{
+    memcpy(out, h->G, sizeof(long long) * 3 * (size_t)h->ntri);
+}
+
+/* -1: a stream value out of range (run the Python code for its assert), -2: grow_group's allocation failed */
 MX_API int mx_chunks_count(const mx_chunks *h, long long *out)
 {
     out[0] = h->nvert, out[1] = h->pos_off[h->nb > 0 ? h->nb : 0], out[2] = h->st_off[h->nb > 0 ? h->nb : 0];
@@ -851,6 +1029,6 @@ MX_API void mx_chunks_free(mx_chunks *h)
 {
     if (!h)
         return;
-    free(h->b), free(h->bt), free(h->pos), free(h->st), free(h->col), free(h->pos_off), free(h->st_off), free(h->col_off);
+    free(h->b), free(h->bt), free(h->G), free(h->pos), free(h->st), free(h->col), free(h->pos_off), free(h->st_off), free(h->col_off);
     free(h);
 }

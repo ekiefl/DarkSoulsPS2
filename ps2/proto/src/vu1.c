@@ -144,15 +144,7 @@ static u32 clut_last, clut_loads;
 #define V_FLUSHA 0x13
 #define V_MSCAL 0x14
 #define V_DIRECT 0x50
-#define UNPACK_V4_32 0x6C
-#define UNPACK_V3_32 0x68
-#define UNPACK_V2_32 0x64
-#define UNPACK_V4_16 0x6D
-#define UNPACK_V3_16 0x69
-#define UNPACK_V2_16 0x65
-#define UNPACK_V4_8 0x6E
-#define U_FLG 0x8000  /* address relative to TOPS (the free double buffer) */
-#define U_USN 0x4000  /* unsigned unpack */
+/* UNPACK_* / U_FLG / U_USN and the map stream formats: vu1.h */
 #define TAG(qwc, id, addr) ((u64)(qwc) | ((u64)(id) << 28) | ((u64)(u32)(addr) << 32))
 #define T_REFE 0
 #define T_CNT 1
@@ -211,17 +203,18 @@ static inline void q64(u64 lo, u64 hi)
     cp += 2;
 }
 
-/* a u8 x4 colour stream of nv entries: REF to col, or (VU1_COLCP) copied into the chain */
+/* a colour stream of nv entries in the format of vif1's UNPACK: REF to col, or (VU1_COLCP) copied into the chain */
 static void col_put(int mode, const void *col, int nv, u64 vif0, u64 vif1)
 {
-    int q = (nv * 4 + 15) / 16;
+    unsigned cb = fmt_bytes(cfmt_of(vif1));
+    int q = (nv * cb + 15) / 16;
     if (!(mode & VU1_COLCP)) {
         tag(q, T_REF, col, vif0, vif1);
         return;
     }
     tag(q, T_CNT, 0, vif0, vif1);
     memset(cp, 0, q * 16);
-    memcpy(cp, col, nv * 4);
+    memcpy(cp, col, nv * cb);
     cp += 2 * q;
 }
 
@@ -294,9 +287,9 @@ static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const 
                 err = "VIF code with the interrupt bit";
             } else if (cmd >= 0x60) {  /* UNPACK */
                 u32 vn = (cmd >> 2) & 3, vl = cmd & 3, nv = num ? num : 256;
-                if (vl == 3)
-                    err = "UNPACK V?-5 (never sent)";
-                u32 vb = (vn + 1) * (32 >> vl) / 8;  /* bytes per vector */
+                if (vl == 3 && vn != 3)
+                    err = "UNPACK V1-5 / V2-5 / V3-5 (no such command)";
+                u32 vb = vl == 3 ? 2 : (vn + 1) * (32 >> vl) / 8;  /* bytes per vector (V4-5: one u16) */
                 u32 dv = wl <= cl ? nv : cl * (nv / wl) + (nv % wl < (u32)cl ? nv % wl : (u32)cl);
                 need = (dv * vb + 3) / 4;
                 u32 last = wl <= cl ? (nv - 1) / wl * cl + (nv - 1) % wl : nv - 1;
@@ -808,8 +801,9 @@ static void batch_head(GSTEXTURE *t, int cull, int mode, int tris, const float *
         q64(idx_hdr[0] | (u64)idx_hdr[1] << 32, 0);
 }
 
+/* pfmt / cfmt: the pos / colour streams' formats (vu1.h chunk_fmt), read by the caller from the streams' code qwords */
 static void add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, const void *st, const void *col,
-                   const float *org, float st_k)
+                   const float *org, float st_k, unsigned pfmt, unsigned cfmt)
 {
 #ifdef VU1_NO_CLIP  /* debug: near / guard-band batches through the plain program (flagged triangles dropped) */
     mode &= ~VU1_CLIP;
@@ -821,10 +815,11 @@ static void add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, 
     if ((mode & VU1_CLIP) && tris > VU1_CLIP_TRIS) {  /* the clip program keeps scratch after its batch */
         mode &= ~VU1_PKT;  /* the packet's UNPACK counts are the whole chunk's */
         mip_mxl = mxl;
-        add_ex(t, cull, mode, VU1_CLIP_TRIS, pos, st, col, org, st_k);
+        add_ex(t, cull, mode, VU1_CLIP_TRIS, pos, st, col, org, st_k, pfmt, cfmt);
         mip_mxl = mxl;
-        add_ex(t, cull, mode, tris - VU1_CLIP_TRIS, (const char *)pos + VU1_CLIP_TRIS * 18,
-                   (const char *)st + VU1_CLIP_TRIS * 12, (const char *)col + VU1_CLIP_TRIS * 12, org, st_k);
+        add_ex(t, cull, mode, tris - VU1_CLIP_TRIS, (const char *)pos + VU1_CLIP_TRIS * 3 * fmt_bytes(pfmt),
+               (const char *)st + VU1_CLIP_TRIS * 3 * fmt_bytes(UNPACK_V2_16 & 15),
+               (const char *)col + VU1_CLIP_TRIS * 3 * fmt_bytes(cfmt), org, st_k, pfmt, cfmt);
         return;
     }
     const int clip = 1;  /* vu1map2 / vu1clip: A+D kicked alone, one triangle per packet */
@@ -832,17 +827,19 @@ static void add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, 
         return;
     use_prog(mode & VU1_CLIP ? P_CLIP : P_MAP2);
     int n = tris * 3;
-    if (!room(12 + (mode & VU1_COLCP ? (n * 4 + 15) / 16 : 0)))
+    if (!room(12 + (mode & VU1_COLCP ? (n * fmt_bytes(cfmt) + 15) / 16 : 0)))
         return;
     batch_head(t, cull, mode, tris, org, st_k, mxl, clip, NULL);
-    /* quantised streams (R3): pos s16x3, st u16x2, colour u8x4; the program converts with ITOF */
+    /* quantised streams (R3): pos s16x3 / s8x3, st u16x2, colour u8x4 / 1555; the program converts with ITOF */
     if (mode & VU1_PKT) {  /* code qword, pos, code qword, st, code qword, colour: one REF from pos's code qword */
         const char *p0 = (const char *)pos - 16;
-        tag(((const char *)col + (n * 4 + 15) / 16 * 16 - p0) / 16, T_REF, p0, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
+        tag(((const char *)col + (n * fmt_bytes(cfmt) + 15) / 16 * 16 - p0) / 16, T_REF, p0, VIF(V_NOP, 0, 0),
+            VIF(V_NOP, 0, 0));
     } else {
-        tag((n * 6 + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(UNPACK_V3_16, n, U_FLG | 7));
-        tag((n * 4 + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_16, n, U_FLG | U_USN | 8));
-        col_put(mode, col, n, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, n, U_FLG | U_USN | 9));
+        tag((n * fmt_bytes(pfmt) + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), n, U_FLG | 7));
+        tag((n * fmt_bytes(UNPACK_V2_16 & 15) + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0),
+            VIF(UNPACK_V2_16, n, U_FLG | U_USN | 8));
+        col_put(mode, col, n, VIF(V_NOP, 0, 0), VIF(fmt_code(cfmt), n, U_FLG | fmt_usn(cfmt) | 9));
     }
     mscal(mode & VU1_CLIP ? CLIP_CODE : clip ? MAP2_CODE : 0);
 }
@@ -850,33 +847,40 @@ static void add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, 
 /* VU1_CLIP part of an indexed batch: triangles [t0, t0 + k) as list streams written into the chain (vu1clip.vsm reads
  * lists only; such batches are the few near the camera). Streams are 2-byte (pos) / 4-byte aligned. */
 static void add_idx_clip(GSTEXTURE *t, int cull, int mode, int t0, int k, const u8 *pos, const u8 *st, const u8 *col,
-                         const u8 *idx, const float *org, float st_k, int mxl)  /* idx: u8 x4 per triangle */
+                         const u8 *idx, const float *org, float st_k, int mxl, unsigned pfmt, unsigned cfmt,
+                         unsigned ifmt)  /* idx: a triangle stream in ifmt */
 {
-    int n = 3 * k, qp = (n * 6 + 15) / 16, qs = (n * 4 + 15) / 16, clip = mode & VU1_CLIP;
+    /* the lists are written as V3-16 / V2-16 / V4-8 whatever the source formats */
+    int n = 3 * k, qp = (n * fmt_bytes(UNPACK_V3_16 & 15) + 15) / 16, qs = (n * fmt_bytes(UNPACK_V4_8 & 15) + 15) / 16,
+        clip = mode & VU1_CLIP;
     use_prog(clip ? P_CLIP : P_MAP2);
     if (!room(14 + qp + 2 * qs))
         return;
     batch_head(t, cull, mode, k, org, st_k, mxl, 1, NULL);
     tag(qp, T_CNT, 0, VIF(V_STCYCL, 0, 0x0103), VIF(UNPACK_V3_16, n, U_FLG | 7));
-    const u8 *ix = idx + 4 * t0;  /* u8 x4 per triangle: its three vertex numbers, 0 */
-    const u16 *p16 = (const u16 *)pos;
     u16 *dp = (u16 *)cp;
-    for (int i = 0; i < k; i++, ix += 4)
+    for (int i = 0; i < k; i++) {
+        unsigned v[3];
+        chunk_idx3_raw(idx, ifmt, t0 + i, v);
         for (int j = 0; j < 3; j++, dp += 3) {
-            const u16 *s = p16 + 3 * ix[j];
-            dp[0] = s[0], dp[1] = s[1], dp[2] = s[2];
+            int q[3];
+            chunk_pos3_raw(pos, pfmt, v[j], q);
+            dp[0] = (u16)q[0], dp[1] = (u16)q[1], dp[2] = (u16)q[2];
         }
+    }
     for (u8 *z = (u8 *)dp; z < (u8 *)(cp + 2 * qp); z++)
         *z = 0;
     cp += 2 * qp;
-    const u32 *srcs[2] = {(const u32 *)st, (const u32 *)col};
     for (int a = 0; a < 2; a++) {  /* st (V2-16) and colour (V4-8): 4 bytes per vertex each */
         tag(qs, T_CNT, 0, VIF(V_NOP, 0, 0), a ? VIF(UNPACK_V4_8, n, U_FLG | U_USN | 9)
                                               : VIF(UNPACK_V2_16, n, U_FLG | U_USN | 8));
         u32 *w = (u32 *)cp;
-        ix = idx + 4 * t0;
-        for (int i = 0; i < k; i++, ix += 4, w += 3)
-            w[0] = srcs[a][ix[0]], w[1] = srcs[a][ix[1]], w[2] = srcs[a][ix[2]];
+        for (int i = 0; i < k; i++, w += 3) {
+            unsigned v[3];
+            chunk_idx3_raw(idx, ifmt, t0 + i, v);
+            for (int j = 0; j < 3; j++)
+                w[j] = a ? chunk_rgba_raw(col, cfmt, v[j]) : ((const u32 *)st)[v[j]];
+        }
         for (; w < (u32 *)(cp + 2 * qs); w++)
             *w = 0;
         cp += 2 * qs;
@@ -894,18 +898,22 @@ void vu1_add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, con
 {
     FRAME_DRAW_STRICT(FE_VU1_ADD);
     vu1_stats.add_ex_n++;
+    /* a VU1_COLCP colour stream is the caller's u8 x4 scratch, no code qword in front */
+    unsigned pfmt = mode_fmt(mode, pos, VU1_P8, UNPACK_V3_8 & 15, UNPACK_V3_16 & 15),
+             cfmt = mode & VU1_COLCP ? UNPACK_V4_8 & 15 : mode_fmt(mode, col, VU1_C5, UNPACK_V4_5 & 15, UNPACK_V4_8 & 15);
     if (++add_calls % ADD_TICKS_EVERY) {
-        add_ex(t, cull, mode, tris, pos, st, col, org, st_k);
+        add_ex(t, cull, mode, tris, pos, st, col, org, st_k, pfmt, cfmt);
         return;
     }
     unsigned t0 = ticks();
-    add_ex(t, cull, mode, tris, pos, st, col, org, st_k);
+    add_ex(t, cull, mode, tris, pos, st, col, org, st_k, pfmt, cfmt);
     vu1_stats.add_ex_ticks += (ticks() - t0) * ADD_TICKS_EVERY;
 }
 
 static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const void *pos, const void *st, const void *col,
-                    const void *idx, const float *org, float st_k)
+                    const void *idx, const float *org, float st_k, unsigned pfmt, unsigned cfmt, unsigned ifmt)
 {
+    unsigned istride = fmt_bytes(ifmt);  /* bytes per triangle: 4 (V4-8) or 3 (V3-8) */
 #ifdef VU1_NO_CLIP
     mode &= ~VU1_CLIP;
 #endif
@@ -922,7 +930,8 @@ static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const vo
 #ifdef VU1_IDX_LISTS  /* debug: every indexed batch expanded on the EE into lists (vu1map2 / vu1clip), no vu1mapi */
     if (!(mode & VU1_CLIP)) {
         for (int t0 = 0; t0 < tris; t0 += 48)
-            add_idx_clip(t, cull, mode, t0, tris - t0 < 48 ? tris - t0 : 48, pos, st, col, idx, org, st_k, mxl);
+            add_idx_clip(t, cull, mode, t0, tris - t0 < 48 ? tris - t0 : 48, pos, st, col, idx, org, st_k, mxl, pfmt,
+                         cfmt, ifmt);
         return;
     }
 #endif
@@ -938,34 +947,44 @@ static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const vo
         /* the EE's conservative version of the programs' CLIP test (view z < near, |view x| > z x guard band...):
          * flagged triangles go to vu1clip.vsm as lists written into the chain, the others to vu1mapi with a triangle
          * stream of their own (inline). vu1mapi still drops (ADC) any triangle with a flagged corner. */
-        u8 flag[256], clipt[VU1_IDX_TRIS * 4];
-        const short *p = (const short *)pos;
+        u8 flag[256], clipt[VU1_IDX_TRIS * 4];  /* keep / clipt: triangles in the source's format (istride bytes) */
         float s = org[3];
         V3 o = {org[0] - idx_eye.x, org[1] - idx_eye.y, org[2] - idx_eye.z};
         float ox = o.x * idx_right.x + o.y * idx_right.y + o.z * idx_right.z,
               oy = o.x * idx_up.x + o.y * idx_up.y + o.z * idx_up.z, oz = o.x * idx_fwd.x + o.y * idx_fwd.y + o.z * idx_fwd.z;
         V3 rx = {s * idx_right.x, s * idx_right.y, s * idx_right.z}, ry = {s * idx_up.x, s * idx_up.y, s * idx_up.z},
            rz = {s * idx_fwd.x, s * idx_fwd.y, s * idx_fwd.z};
-        for (int i = 0; i < nv; i++, p += 3) {
-            float x = ox + rx.x * p[0] + rx.y * p[1] + rx.z * p[2], y = oy + ry.x * p[0] + ry.y * p[1] + ry.z * p[2],
-                  z = oz + rz.x * p[0] + rz.y * p[1] + rz.z * p[2];
-            float zm = z * 0.999f - 0.01f, zp = z * 1.001f + 0.01f, ax = fabsf(x) * idx_kx, ay = fabsf(y) * idx_ky;
-            /* bit 0: VU1 may flag it (conservative); bits 1-5: surely past the near plane / that guard band side */
-            flag[i] = (z < map_near * 1.01f + 0.01f || ax > zm || ay > zm) | (z < map_near * 0.99f - 0.01f) << 1 |
-                      (ax > zp) << (x > 0 ? 2 : 3) | (ay > zp) << (y > 0 ? 4 : 5);
+        /* one loop per position format (not a format test per vertex: this runs for every clipped indexed batch) */
+#define IDX_FLAGS(T)                                                                                                 \
+        for (const T *p = (const T *)pos, *pe = p + 3 * nv; p < pe; p += 3) {                                      \
+            float x = ox + rx.x * p[0] + rx.y * p[1] + rx.z * p[2], y = oy + ry.x * p[0] + ry.y * p[1] + ry.z * p[2], \
+                  z = oz + rz.x * p[0] + rz.y * p[1] + rz.z * p[2];                                                 \
+            float zm = z * 0.999f - 0.01f, zp = z * 1.001f + 0.01f, ax = fabsf(x) * idx_kx, ay = fabsf(y) * idx_ky; \
+            /* bit 0: VU1 may flag it (conservative); bits 1-5: surely past the near plane / that guard band side */ \
+            flag[(p - (const T *)pos) / 3] = (z < map_near * 1.01f + 0.01f || ax > zm || ay > zm) |                  \
+                                             (z < map_near * 0.99f - 0.01f) << 1 | (ax > zp) << (x > 0 ? 2 : 3) |   \
+                                             (ay > zp) << (y > 0 ? 4 : 5);                                          \
         }
-        const u8 *ix = idx;
+        if (pfmt == (UNPACK_V3_8 & 15))
+            IDX_FLAGS(signed char)
+        else
+            IDX_FLAGS(short)
+#undef IDX_FLAGS
         int nc = 0;
         nk = 0;
-        for (int i = 0; i < tris; i++, ix += 4) {
+        const u8 *ix = idx;
+        for (int i = 0; i < tris; i++, ix += istride) {  /* u8 x3 (+ pad with V4-8) per triangle */
             u8 a = flag[ix[0]], b = flag[ix[1]], c = flag[ix[2]];
             if (a & b & c & 0x3E)  /* all three corners past the same plane: nothing of it on screen */
                 continue;
-            memcpy((a | b | c) & 1 ? clipt + 4 * nc++ : keep + 4 * nk++, ix, 4);
+            u8 *d = (a | b | c) & 1 ? clipt + istride * nc++ : keep + istride * nk++;
+            d[0] = ix[0], d[1] = ix[1], d[2] = ix[2];
+            if (istride == 4)
+                d[3] = ix[3];
         }
         for (int t0 = 0; t0 < nc; t0 += VU1_CLIP_TRIS)
             add_idx_clip(t, cull, mode, 0, nc - t0 < VU1_CLIP_TRIS ? nc - t0 : VU1_CLIP_TRIS, pos, st, col,
-                         clipt + 4 * t0, org, st_k, mxl);
+                         clipt + istride * t0, org, st_k, mxl, pfmt, cfmt, ifmt);
         vu1_stats.idx_clip += nc;
         vu1_stats.idx_clip_ticks += ticks() - t_in;
         if (!nk)
@@ -974,28 +993,30 @@ static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const vo
     }
     if (entry == MAPI_CODE)
         use_prog(P_MAPI);
-    if (!room(14 + (nk * 4 + 15) / 16 + (mode & VU1_COLCP ? (nv * 4 + 15) / 16 : 0)))
+    if (!room(14 + (nk * istride + 15) / 16 + (mode & VU1_COLCP ? (nv * fmt_bytes(cfmt) + 15) / 16 : 0)))
         return;
     u32 hdr[2] = {(u32)nv / 3, MAPI_HDR + 3 * (u32)nv};
     batch_head(t, cull, mode, nk, org, st_k, mxl, 1, hdr);
+    unsigned sb = fmt_bytes(UNPACK_V2_16 & 15);
+    unsigned qpos = (nv * fmt_bytes(pfmt) + 15) / 16;
     if (entry == MAPI_CODE && (nk < tris || (mode & VU1_CLIP))) {  /* the kept triangles' stream inline */
-        tag((nv * 6 + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(UNPACK_V3_16, nv, U_FLG | MAPI_HDR));
-        tag((nv * 4 + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_16, nv, U_FLG | U_USN | (MAPI_HDR + 1)));
-        col_put(mode, col, nv, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, nv, U_FLG | U_USN | (MAPI_HDR + 2)));
-        int q = (nk * 4 + 15) / 16;
-        tag(q, T_CNT, 0, VIF(V_STCYCL, 0, 0x0101), VIF(UNPACK_V4_8, nk, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
+        tag(qpos, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), nv, U_FLG | MAPI_HDR));
+        tag((nv * sb + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_16, nv, U_FLG | U_USN | (MAPI_HDR + 1)));
+        col_put(mode, col, nv, VIF(V_NOP, 0, 0), VIF(fmt_code(cfmt), nv, U_FLG | fmt_usn(cfmt) | (MAPI_HDR + 2)));
+        int q = (nk * istride + 15) / 16;
+        tag(q, T_CNT, 0, VIF(V_STCYCL, 0, 0x0101), VIF(fmt_code(ifmt), nk, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
         memset(cp, 0, q * 16);
-        memcpy(cp, keep, nk * 4);
+        memcpy(cp, keep, nk * istride);
         cp += 2 * q;
     } else if (mode & VU1_PKT) {  /* code qword, pos, st, colour, triangle streams (each after its code qword): one REF */
         const char *p0 = (const char *)pos - 16;
-        tag(((const char *)idx + tris * 4 + 15 - p0) / 16, T_REF, p0, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
+        tag(((const char *)idx + tris * istride + 15 - p0) / 16, T_REF, p0, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
     } else {
-        tag((nv * 6 + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(UNPACK_V3_16, nv, U_FLG | MAPI_HDR));
-        tag((nv * 4 + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_16, nv, U_FLG | U_USN | (MAPI_HDR + 1)));
-        col_put(mode, col, nv, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, nv, U_FLG | U_USN | (MAPI_HDR + 2)));
-        tag((tris * 4 + 15) / 16, T_REF, idx, VIF(V_STCYCL, 0, 0x0101),
-            VIF(UNPACK_V4_8, tris, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
+        tag(qpos, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), nv, U_FLG | MAPI_HDR));
+        tag((nv * sb + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_16, nv, U_FLG | U_USN | (MAPI_HDR + 1)));
+        col_put(mode, col, nv, VIF(V_NOP, 0, 0), VIF(fmt_code(cfmt), nv, U_FLG | fmt_usn(cfmt) | (MAPI_HDR + 2)));
+        tag((tris * istride + 15) / 16, T_REF, idx, VIF(V_STCYCL, 0, 0x0101),
+            VIF(fmt_code(ifmt), tris, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
     }
     mscal(entry);
     vu1_stats.idx_batches++;
@@ -1006,12 +1027,15 @@ void vu1_add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const void 
 {
     FRAME_DRAW_STRICT(FE_VU1_ADD);
     vu1_stats.add_idx_n++;
+    unsigned pfmt = mode_fmt(mode, pos, VU1_P8, UNPACK_V3_8 & 15, UNPACK_V3_16 & 15),
+             cfmt = mode & VU1_COLCP ? UNPACK_V4_8 & 15 : mode_fmt(mode, col, VU1_C5, UNPACK_V4_5 & 15, UNPACK_V4_8 & 15),
+             ifmt = mode_fmt(mode, idx, VU1_I3, UNPACK_V3_8 & 15, UNPACK_V4_8 & 15);
     if (++add_calls % ADD_TICKS_EVERY) {
-        add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k);
+        add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k, pfmt, cfmt, ifmt);
         return;
     }
     unsigned t0 = ticks();
-    add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k);
+    add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k, pfmt, cfmt, ifmt);
     vu1_stats.add_idx_ticks += (ticks() - t0) * ADD_TICKS_EVERY;
 }
 
@@ -1056,11 +1080,14 @@ void vu1_add_spec(int cull, int tris, int nv, const void *pos, const void *nrm, 
     if (nv)
         q64((u64)(nv / 3) | (u64)(MAPI_HDR + 3 * nv) << 32, 0);
     /* positions as the map passes send them (stride 3 from the header), the normal / F0 stream (s8) in the st slot */
-    tag((n * 6 + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(UNPACK_V3_16, n, U_FLG | h));
-    tag((n * 4 + 15) / 16, T_REF, nrm, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, n, U_FLG | (h + 1)));
-    if (nv)
-        tag((tris * 4 + 15) / 16, T_REF, idx, VIF(V_STCYCL, 0, 0x0101),
-            VIF(UNPACK_V4_8, tris, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
+    unsigned pfmt = chunk_fmt(pos);  /* spec streams are map.bin chunk streams (code qword in front) */
+    tag((n * fmt_bytes(pfmt) + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), n, U_FLG | h));
+    tag((n * 4 + 15) / 16, T_REF, nrm, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, n, U_FLG | (h + 1)));  /* s8 x4, always */
+    if (nv) {
+        unsigned ifmt = chunk_fmt(idx);
+        tag((tris * fmt_bytes(ifmt) + 15) / 16, T_REF, idx, VIF(V_STCYCL, 0, 0x0101),
+            VIF(fmt_code(ifmt), tris, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
+    }
     mscal(nv ? MAPSPEC_IDX : MAPSPEC_CODE);
 }
 

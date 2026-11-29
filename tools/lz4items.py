@@ -78,8 +78,11 @@ def cell_table(tab):
     return rows, h
 
 
-def chunk_range(ch, a, b):
-    """ports mapblock.c chunk_range: (lo, hi) bytes of the streams of resident chunks [a, b) in mapres.bin"""
+def chunk_range(ch, end, a, b):
+    """ports mapblock.c chunk_range: (lo, hi) bytes of the streams of resident chunks [a, b) in mapres.bin. The wide
+    layout's end, cut to where the next chunk's pos code qword starts (the last chunk: to `end`, the chunk table's
+    offset, where mapres.bin's streams area ends) when that falls between the colour stream's start and it (narrow
+    streams). Keep in step with the C"""
     lo, hi = None, 0
     for j in range(a, b):
         tris, nv, pos, col = ch[j][2], ch[j][3], ch[j][4], ch[j][6]
@@ -87,6 +90,9 @@ def chunk_range(ch, a, b):
             e = (col + ((nv * 4 + 15) & ~15) + 16 + tris * 4 + 15) & ~15
         else:
             e = (col + tris * 12 + 15) & ~15
+        cut = ch[j + 1][4] - 16 if j + 1 < len(ch) else end
+        if col < cut < e:
+            e = cut
         lo = pos - 16 if lo is None or pos - 16 < lo else lo
         hi = max(hi, e)
     return (lo or 0), hi
@@ -107,11 +113,11 @@ def res_items(tab, h):
             last = max(last, e)
         j = a
         while j < e:
-            lo, hi = chunk_range(ch, j, j + 1)
+            lo, hi = chunk_range(ch, h["chunk_off"], j, j + 1)
             g = j + 1
             coarse = ch[j][1] & (CHUNK_COARSE | CHUNK_GRASS)
             while g < e and (ch[g][1] & (CHUNK_COARSE | CHUNK_GRASS)) == coarse:
-                l2, h2 = chunk_range(ch, g, g + 1)
+                l2, h2 = chunk_range(ch, h["chunk_off"], g, g + 1)
                 if not (h2 - lo <= RES_ITEM and l2 >= lo):
                     break
                 hi = max(hi, h2)

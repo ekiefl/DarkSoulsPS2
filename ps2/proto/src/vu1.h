@@ -6,6 +6,80 @@
 
 #include <gsKit.h>
 
+/* VIF UNPACK command bytes (0x60 | vn << 2 | vl: vn = components - 1, vl = 32 / 16 / 8 / 5 bits) and their imm flags */
+#define UNPACK_V4_32 0x6C
+#define UNPACK_V3_32 0x68
+#define UNPACK_V2_32 0x64
+#define UNPACK_V4_16 0x6D
+#define UNPACK_V3_16 0x69
+#define UNPACK_V2_16 0x65
+#define UNPACK_V4_8 0x6E
+#define UNPACK_V3_8 0x6A
+#define UNPACK_V2_8 0x66
+#define UNPACK_V4_5 0x6F  /* 1555 colour, one u16 per vector; ignores USN */
+#define U_FLG 0x8000  /* address relative to TOPS (the free double buffer) */
+#define U_USN 0x4000  /* unsigned unpack */
+
+/* Map stream formats: the low nibble of the UNPACK in the VIF code qword in front of each chunk stream (the code
+ * word is the qword's last u32, tools/mapchunks.py chunk_streams). pos V3-16 (s16) or V3-8 (s8); st V2-16; col V4-8
+ * (u8 x4) or V4-5 (1555); idx V4-8 (u8 x3 + pad) or V3-8 (u8 x3). Decoding as tools/mapstreams.py decode_streams. */
+static inline unsigned chunk_fmt(const void *stream)
+{
+    return (((const u32 *)stream)[-1] >> 24) & 0x0F;
+}
+/* chunk_fmt, or legacy (the format every stream had before narrow streams) when the caller says the stream has no
+ * code qword in front (VU1_WIDE: pano.py's far.bin streams). Not guessed from the word itself: the word in front of
+ * a bare stream is the previous stream's data and can look like an UNPACK. */
+static inline unsigned stream_fmt(const void *stream, int wide, unsigned legacy)
+{
+    return wide ? legacy : chunk_fmt(stream);
+}
+/* the format nibble of the UNPACK in a VIF code pair's upper code (vu1.c VIF(): cmd in bits 24-31) */
+static inline unsigned cfmt_of(u64 vif)
+{
+    return (unsigned)(vif >> 24) & 0x0F;
+}
+static inline unsigned fmt_code(unsigned f)
+{
+    return 0x60 | f;
+}
+/* bytes per vector: V3-16 6, V3-8 3, V2-16 4, V4-8 4, V4-5 2 */
+static inline unsigned fmt_bytes(unsigned f)
+{
+    return (f & 3) == 3 ? 2 : ((f >> 2) + 1) * (32 >> (f & 3)) / 8;
+}
+/* the USN flag a colour unpack takes: V4-5 has none */
+static inline unsigned fmt_usn(unsigned f)
+{
+    return (f & 3) == 3 ? 0 : U_USN;
+}
+/* vertex i of a position stream (s16 or s8 x3) */
+static inline void chunk_pos3_raw(const void *p, unsigned fmt, unsigned i, int out[3])
+{
+    if (fmt == (UNPACK_V3_8 & 15)) {
+        const signed char *s = (const signed char *)p + 3 * i;
+        out[0] = s[0], out[1] = s[1], out[2] = s[2];
+    } else {
+        const short *s = (const short *)p + 3 * i;
+        out[0] = s[0], out[1] = s[1], out[2] = s[2];
+    }
+}
+/* vertex i of a colour stream as u8 x4 (R in the low byte); V4-5 expands as VIF does: 5 bits << 3, A bit -> 0x80 */
+static inline u32 chunk_rgba_raw(const void *c, unsigned fmt, unsigned i)
+{
+    if (fmt == (UNPACK_V4_5 & 15)) {
+        u32 v = ((const u16 *)c)[i];
+        return (v & 31) << 3 | (v >> 5 & 31) << 11 | (v >> 10 & 31) << 19 | (v >> 15 ? 0x80u << 24 : 0);
+    }
+    return ((const u32 *)c)[i];
+}
+/* the three vertex numbers of triangle t of a triangle stream (u8 x4 or u8 x3 per triangle) */
+static inline void chunk_idx3_raw(const void *x, unsigned fmt, unsigned t, unsigned out[3])
+{
+    const u8 *s = (const u8 *)x + t * fmt_bytes(fmt);
+    out[0] = s[0], out[1] = s[1], out[2] = s[2];
+}
+
 /* Upload the microprogram, set up double buffering; call once after gsKit/dmaKit init */
 void vu1_init(GSGLOBAL *gs);
 /* Start a chain in buffer 0 or 1 (two chains can be built while the other one is drawing): camera constants
@@ -39,6 +113,30 @@ void vu1_map_resume(void);
 /* VU1_COLCP: the colour stream is copied into the chain (the caller's buffer may be reused at once: map.c's player
  * light pass computes each batch's colours into one scratch array); clears VU1_PKT */
 #define VU1_COLCP 64
+/* VU1_WIDE: the streams are read as the wide formats (V3-16 / V4-8) without looking at the word in front of them, not
+ * through chunk_fmt. The streams of tools/pano.py's far.bin have no code qword there; map.bin / hzn.bin chunk streams
+ * do carry one (tools/mapchunks.py chunk_streams) and are only not asked for their format */
+#define VU1_WIDE 128
+/* VU1_FMT: the stream formats are in the mode bits (VU1_P8 positions V3-8, VU1_C5 colour V4-5, VU1_I3 triangles V3-8;
+ * none set: the wide formats), not read from the code qwords: those words sit in chunk data the EE never otherwise
+ * touches (the packet goes by DMA REF), so reading them costs a cache miss per stream and batch (map.c caches the
+ * formats per chunk, map_i.h chunk_vu1_fmt; +0.3-0.5 ms of map pass on the golden routes when read every draw) */
+#define VU1_FMT 256
+#define VU1_P8 512
+#define VU1_C5 1024
+#define VU1_I3 2048
+/* the formats a stream's caller gives in its mode bits (VU1_FMT) -> VU1_P8 / VU1_C5 / VU1_I3, and back */
+static inline int fmt_mode(unsigned pf, unsigned cf, unsigned xf)
+{
+    return VU1_FMT | (pf == (UNPACK_V3_8 & 15) ? VU1_P8 : 0) | (cf == (UNPACK_V4_5 & 15) ? VU1_C5 : 0) |
+           (xf == (UNPACK_V3_8 & 15) ? VU1_I3 : 0);
+}
+/* the format of one stream: from the mode bits (VU1_FMT / VU1_WIDE) or else its code qword; bit = that stream's
+ * narrow bit, narrow / wide = its two formats */
+static inline unsigned mode_fmt(int mode, const void *stream, int bit, unsigned narrow, unsigned wide)
+{
+    return mode & VU1_FMT ? (mode & bit ? narrow : wide) : stream_fmt(stream, mode & VU1_WIDE, wide);
+}
 void vu1_add_ex(GSTEXTURE *tex, int cull, int mode, int tris, const void *pos, const void *st, const void *col,
                 const float *org, float st_k);
 /* the map's specular pass (Polaris 2.3, vu1mapspec.vsm): its constants (FogRow colours, 0x80 units), then one batch per

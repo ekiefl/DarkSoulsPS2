@@ -54,7 +54,17 @@ int map_init(const void *blob)
     m->nctab = m->ctab ? *(const unsigned *)(map_bin + hdr->cell_off) : 0;
     m->ckeys = cell_keys(m->ctab, m->nctab);
     m->pkt = m->ctab && ((const unsigned *)(map_bin + hdr->cell_off))[1] & 1 ? VU1_PKT : 0;
+    {   /* cell table flags as map_block_init checks them (mapblock.c): unknown bits refused, CELLS_NARROW kept */
+        unsigned cf = m->ctab ? ((const unsigned *)(map_bin + hdr->cell_off))[1] & 0xFFu : 0;
+        if (cf & ~CELLS_KNOWN) {
+            printf("TEST error: boot map: unknown cell flags 0x%x (re-export the map)\n", cf & ~CELLS_KNOWN);
+            return 0;
+        }
+        m->narrow = (cf & CELLS_NARROW) != 0;
+    }
     m->chunks = (const Chunk *)(map_bin + hdr->chunk_off);
+    free(m->cfmt);
+    m->cfmt = m->narrow ? calloc(hdr->chunks, 1) : NULL;  /* chunk_vu1_fmt's per-chunk formats */
     m->fog_rows = *(const unsigned *)(map_bin + hdr->fog_off);
     m->fog_ntris = ((const unsigned *)(map_bin + hdr->fog_off))[1];
     m->fog_row = (const FogRow *)(map_bin + hdr->fog_off + 16);
@@ -268,6 +278,9 @@ static int draw_block(int k, const float e[3], int fog, FrameLog *lg)
             hzf = ce->hz_on = d2 > r * r;
             hz_d = sqrtf(d2);
         }
+        /* (MAP_COARSE_UNMARK) the last draw drew the cell's near level and all of it is still in: its coarse items
+         * are not asked for, so the planner can drop them (this draw's level is settled only after the miss scan) */
+        int unmark = MAP_COARSE_UNMARK && ce->near_drawn && ce->near_on && !ce->nfade && mapstream_near_in(k, (unsigned)ci);
 #if MAP_TWO_PASS
         /* the cell's resident items, asked for once each (mapstream_res marks them used, as the chunk loop's
          * per-chunk calls did): those the horizon stands for wholly (RI_COV) not beyond HZN_R */
@@ -278,12 +291,13 @@ static int draw_block(int k, const float e[3], int fog, FrameLog *lg)
             i0 = m->citem[order[ce->first]], ni = m->citem[order[ce->first + ce->count - 1]] + 1u - i0;
             two = ni <= CELL_ITEMS;
             for (unsigned t = 0; two && t < ni; t++)
-                ib[t] = hzf && (m->rflag[i0 + t] & RI_COV) ? NULL : mapstream_res(i0 + t);
+                ib[t] = (unmark && (m->rflag[i0 + t] & RI_COARSE)) || (hzf && (m->rflag[i0 + t] & RI_COV))
+                        ? NULL : mapstream_res(i0 + t);
         }
-#define MISS_SCAN() (two ? mp_miss_items(m, k, ci, hzf, hc != NULL, ib, i0, ni, &miss, &mcov) \
-                     : mp_miss_scan(m, k, ci, hzf, hc != NULL, &miss, &mcov))
+#define MISS_SCAN() (two ? mp_miss_items(m, k, ci, hzf, hc != NULL, ib, i0, ni, &miss, &mcov, unmark) \
+                     : mp_miss_scan(m, k, ci, hzf, hc != NULL, &miss, &mcov, unmark))
 #else
-#define MISS_SCAN() mp_miss_scan(m, k, ci, hzf, hc != NULL, &miss, &mcov)
+#define MISS_SCAN() mp_miss_scan(m, k, ci, hzf, hc != NULL, &miss, &mcov, unmark)
 #endif
         /* the near switch first (MAP_NEAR_SKIP): a cell inside the near radius needs the resident-miss scan only
          * when its near level is not drawn after all (the scan decides holes and the horizon stand-in, nothing
@@ -397,6 +411,7 @@ static int draw_block(int k, const float e[3], int fog, FrameLog *lg)
                 ce->lv_prev = ce->lv, ce->lv_fr = mp_pop_fr;
             }
             ce->lv = lv, ce->lv_seen = mp_pop_fr;
+            ce->near_drawn = lv == LV_NEAR;
         }
         MO_END(MO_LVL)
         MF_AGAIN
@@ -404,7 +419,7 @@ static int draw_block(int k, const float e[3], int fog, FrameLog *lg)
         if (two && hzf && nd)  /* (the near level beyond HZN_R: the chunk loop asked for every item) */
             for (unsigned t = 0; t < ni; t++)
                 if (m->rflag[i0 + t] & RI_COV)
-                    ib[t] = mapstream_res(i0 + t);
+                    ib[t] = unmark && (m->rflag[i0 + t] & RI_COARSE) ? NULL : mapstream_res(i0 + t);
         unsigned jb = m->streams || m->res_cells ? ce->first : ce->first + ce->count, je = ce->first + ce->count + nnear;
         two = two && je - jb <= LPOOL_N && je - ce->first <= 65535u;
         if (two) {

@@ -161,16 +161,19 @@ static void stream_frame(float dt)
     map_due = map_hz = 0;  /* (a frame without a map draw counts 0) */
 }
 static unsigned sd_last;  /* mapstream_stats.soft_drop at the last stream: line */
+extern unsigned fade_miss;  /* mappass.c: NEAR_FADE chunks found not resident */
+static unsigned fm_last;
 static void stream_line(void)
 {
     unsigned med = 0, acc = 0;
     while (med < DUE_BINS - 1 && (acc += due_hist[med]) * 2 < due_fr)
         med++;
     printf("stream: t %u s room %u near %u items %u | due near drawn coarse median %u max %u | hzn inside %.1f s | "
-           "pop-ins %u | lent near dropped %u | plan cut %u near %u | hole %u short %u soft %u | soft_drop %u\n", (unsigned)run_s, room_n,
-           room_near, room_new, due_fr ? med : 0, due_max, (double)hz_s, pop_n, lent_near_n, cut_n, cut_near, cause_n[HR_HOLE],
-           cause_n[HR_SHORT], cause_n[HR_SOFT], mapstream_stats.soft_drop - sd_last);
-    sd_last = mapstream_stats.soft_drop;
+           "pop-ins %u | lent near dropped %u | plan cut %u near %u | hole %u short %u soft %u | soft_drop %u | fade_miss %u\n",
+           (unsigned)run_s, room_n, room_near, room_new, due_fr ? med : 0, due_max, (double)hz_s, pop_n, lent_near_n, cut_n,
+           cut_near, cause_n[HR_HOLE], cause_n[HR_SHORT], cause_n[HR_SOFT], mapstream_stats.soft_drop - sd_last,
+           fade_miss - fm_last);
+    sd_last = mapstream_stats.soft_drop, fm_last = fade_miss;
     room_new = 0;
     memset(cause_n, 0, sizeof cause_n);
     room_n = room_near = pop_n = due_max = due_fr = lent_near_n = cut_n = cut_near = 0, hz_s = 0;

@@ -112,7 +112,8 @@
  *
  * map drawing (map.c, render.c, drawgrp.c, bump.c, main.c)
  * MAP_TWO_PASS        | 1        | fallback | -DMAP_TWO_PASS=0                              | world  | #148  | map_i.h         | per-cell pre-pass and cached draw list, then the emit pass (off under MAP_DBG / MAP_PANO_R); 0 = the per-chunk loop
- * ZSPLIT              | 50 m     | fallback | -DZSPLIT=0                                    | world  | #190  | mapchunk.c    | two Z ranges; 0 = one range
+ * MAP_COARSE_UNMARK   | 0        | tune     | -DMAP_COARSE_UNMARK=1                         | world  | new   | mapstream.h map.c msread.c | a near-drawn cell's coarse items are not marked used, so they can be evicted first; their reads go to short-life pages
+ * ZSPLIT              | 50 m    | fallback | -DZSPLIT=0                                    | world  | #190  | mapchunk.c    | two Z ranges; 0 = one range
  * HZN_R               | 40 m     | tune     | -                                             | world  | #122  | map_i.h         | horizon radius
  * HZN_FADE            | 8 m      | fallback | -DHZN_FADE=0                                  | world  | #135  | map_i.h         | horizon fade-in; 0 = hard switch
  * HZN_ZBIAS           | 0.03     | fallback | -DHZN_ZBIAS=0                                 | world  | #135  | map_i.h         | fade depth bias; 0 = plain depth test

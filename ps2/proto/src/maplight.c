@@ -230,12 +230,14 @@ void mp_pl_draw(void)
         GSTEXTURE *t = tc_get(pl_item[i].tex, pl_item[i].level);
         if (!t)
             continue;
-        const short *ps = (const short *)(base + c->pos);
+        const unsigned char *ps = base + c->pos;
+        unsigned pfmt = chunk_fmt(ps);  /* the position stream's format (vu1.h), read once for the vertex loop */
         const float *o = c->org, s = c->step;
         int lit = 0;
         unsigned nc = nv ? nv : 3 * n;
         for (unsigned j = 0; j < nc; j++) {
-            const short *q = ps + 3 * j;
+            int q[3];
+            chunk_pos3_raw(ps, pfmt, j, q);
             float d0 = pl_pos[0] - (o[0] + s * q[0]), d1 = pl_pos[1] - (o[1] + s * q[1]), d2 = pl_pos[2] - (o[2] + s * q[2]);
             float dd = d0 * d0 + d1 * d1 + d2 * d2;
             col[j] = dd < pl_e2 ? pl_col(dd) : 0x80u << 24;
@@ -246,7 +248,7 @@ void mp_pl_draw(void)
         float st_k = c->flags & CHUNK_ST1K ? 1024.0f : 4096.0f;
         int mode = VU1_BLEND | VU1_COLCP | pl_item[i].clip;
         if (nv)
-            vu1_add_idx(t, c->flags & CHUNK_CULL, mode, n, nv, ps, base + c->st, col, base + CHUNK_IDX(c), c->org, st_k);
+            vu1_add_idx(t, c->flags & CHUNK_CULL, mode, n, nv, ps, base + c->st, col, base + chunk_idx_off(base, c), c->org, st_k);
         else
             vu1_add_ex(t, c->flags & CHUNK_CULL, mode, n, ps, base + c->st, col, c->org, st_k);
         map_plight_batches++;
@@ -312,9 +314,10 @@ static const unsigned char *spec_normals(const unsigned char *base, const Chunk 
     int n = c->nv ? c->nv : 3 * c->tris;
     if (n > SPEC_NV || c->tris <= 0)
         return NULL;
-    const short *p = (const short *)(base + c->pos);
-    const void *key = p;
-    unsigned check = (unsigned)c->tris | (unsigned)n << 8 | (unsigned)(unsigned short)p[0] << 16;
+    const void *key = base + c->pos;
+    int q0[3];
+    chunk_pos3(base, c, 0, q0);
+    unsigned check = (unsigned)c->tris | (unsigned)n << 8 | (unsigned)(unsigned short)q0[0] << 16;
     int lru = 0;
     for (int i = 0; i < SPEC_CACHE; i++) {
         if (spec_slot[i].key == key && spec_slot[i].check == check) {
@@ -329,14 +332,18 @@ static const unsigned char *spec_normals(const unsigned char *base, const Chunk 
     spec_new++;
     float acc[SPEC_NV][3];
     memset(acc, 0, sizeof(float) * 3 * (unsigned)n);
-    const unsigned char *ix = c->nv ? base + CHUNK_IDX(c) : NULL;
     for (int t = 0; t < c->tris; t++) {
-        int a = ix ? ix[4 * t] : 3 * t, b = ix ? ix[4 * t + 1] : 3 * t + 1, d = ix ? ix[4 * t + 2] : 3 * t + 2;
-        if (a >= n || b >= n || d >= n)
+        unsigned tv[3] = {3u * t, 3u * t + 1, 3u * t + 2};
+        if (c->nv)
+            chunk_idx3(base, c, t, tv);
+        unsigned a = tv[0], b = tv[1], d = tv[2];
+        if (a >= (unsigned)n || b >= (unsigned)n || d >= (unsigned)n)
             continue;
+        int pa[3], pb[3], pd[3];
+        chunk_pos3(base, c, a, pa), chunk_pos3(base, c, b, pb), chunk_pos3(base, c, d, pd);
         float e1[3], e2[3];
         for (int k = 0; k < 3; k++)
-            e1[k] = (float)(p[3 * b + k] - p[3 * a + k]), e2[k] = (float)(p[3 * d + k] - p[3 * a + k]);
+            e1[k] = (float)(pb[k] - pa[k]), e2[k] = (float)(pd[k] - pa[k]);
         float cr[3] = {e2[1] * e1[2] - e2[2] * e1[1], e2[2] * e1[0] - e2[0] * e1[2], e2[0] * e1[1] - e2[1] * e1[0]};
         for (int k = 0; k < 3; k++)
             acc[a][k] += cr[k], acc[b][k] += cr[k], acc[d][k] += cr[k];
@@ -395,7 +402,7 @@ void mp_spec_draw(void)
             rows[4 * a + 3] = h[a] * hl / 127;
         rows[12] = 1e6f, rows[13] = -v[1], rows[14] = tb[0], rows[15] = tb[1];
         vu1_add_spec(c->flags & CHUNK_CULL, c->tris, c->nv, it->base + c->pos, nrm,
-                     c->nv ? it->base + CHUNK_IDX(c) : NULL, c->org, rows, tb[2]);
+                     c->nv ? it->base + chunk_idx_off(it->base, c) : NULL, c->org, rows, tb[2]);
         map_spec_batches++, map_spec_tris += c->tris;
     }
     nspec = 0;
