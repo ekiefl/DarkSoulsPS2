@@ -22,7 +22,15 @@ static struct {
 static int head, count, drawn;
 static float now, last;
 
-void trail_tick(float dt) { now += dt; }
+void trail_tick(float dt)
+{
+    now += dt;
+    if (now > 1024) {  /* rebase the clock: a float that grows for days stops advancing by dt */
+        for (int i = 0; i < TRAIL_N; i++)
+            ring[i].t -= now;
+        last -= now, now = 0;
+    }
+}
 
 void trail_sample(const float base[3], const float tip[3])
 {

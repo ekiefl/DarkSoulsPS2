@@ -62,8 +62,9 @@ int r_box_classify(const float *mn, const float *mx)
     if ((fabsf(v.x) - tx * v.z) * kx > r || (fabsf(v.y) - ty * v.z) * ky > r)
         return 0;
     /* VU1-safe: the whole sphere in front of the near plane and inside the guard band */
-    const float tg = GUARD / FOCAL, kg = 1.0f / sqrtf(1 + tg * tg);
-    if (v.z - r >= NEAR && (fabsf(v.x) - tg * v.z) * kg < -r && (fabsf(v.y) - tg * v.z) * kg < -r)
+    const float tgx = GUARD / FOCAL_X, kgx = 1.0f / sqrtf(1 + tgx * tgx);
+    const float tgy = GUARD / FOCAL_Y, kgy = 1.0f / sqrtf(1 + tgy * tgy);
+    if (v.z - r >= NEAR && (fabsf(v.x) - tgx * v.z) * kgx < -r && (fabsf(v.y) - tgy * v.z) * kgy < -r)
         return 1;
     return 2;
 }

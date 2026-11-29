@@ -399,12 +399,13 @@ void mp_spec_draw(void)
         map_spec_batches++, map_spec_tris += c->tris;
     }
     nspec = 0;
-    {   /* every 300 frames: batches / triangles a frame (VU1 cost: vu1mapspec's doc) and normals computed */
+    {   /* every 300 frames that had spec items (empty ones return above): batches / triangles a frame (VU1 cost:
+         * vu1mapspec's doc) and normals computed */
         static unsigned fr, sb, st, sn;
         sb += map_spec_batches, st += map_spec_tris, sn += map_spec_new;
         if (!(++fr % 300))
-            printf("map: spec pass %u batches %u tris a frame, %u chunks' normals computed in 300 frames\n", sb / 300,
-                   st / 300, sn), sb = st = sn = 0;
+            printf("map: spec pass %u batches %u tris a frame, %u chunks' normals computed in 300 spec frames\n",
+                   sb / 300, st / 300, sn), sb = st = sn = 0;
     }
     /* the map's state again: gsKit's ALPHA, Z written, its fog colour (TEST comes per batch) */
     u32 col = (u32)mp_fog_now[3] | (u32)mp_fog_now[4] << 8 | (u32)mp_fog_now[5] << 16;

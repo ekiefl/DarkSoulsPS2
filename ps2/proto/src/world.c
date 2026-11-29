@@ -148,10 +148,13 @@ static int col_paged(int i, BlockRt *r)
 /* WORLD_EV_SHARED: split block r's events.bin at boot (its header, kept for event.c) */
 static void ev_split(BlockRt *r)
 {
+    static unsigned hd[32] __attribute__((aligned(64)));  /* the read covers whole cache lines; evhdr keeps 96 bytes */
     unsigned full = r->size[E_EV], f128 = (full + 127) & ~127u;
     r->total -= f128;  /* world_init's loop counted the second events.bin entry (E_EVM) whole */
-    if (full < 96 || !w_read_sync(&r->pk, r->off[E_EV], r->evhdr, 128) ||
-        memcmp(r->evhdr, "EVB1", 4) || r->evhdr[1] != 3)
+    if (full < 96 || !w_read_sync(&r->pk, r->off[E_EV], hd, 128))
+        return;
+    memcpy(r->evhdr, hd, sizeof r->evhdr);
+    if (memcmp(r->evhdr, "EVB1", 4) || r->evhdr[1] != 3)
         return;
     unsigned m0 = r->evhdr[4 + 2 * 3], m1 = r->evhdr[4 + 2 * 6];  /* sections: entities .. colliders, then treasures */
     if (!(96 <= m0 && m0 <= m1 && m1 <= full))

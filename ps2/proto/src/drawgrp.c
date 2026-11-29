@@ -199,6 +199,20 @@ void dg_floor(int k, int tri)
     dg_apply(d, c);
 }
 
+/* a block of another area group than the floor's block, under the player at a seam: its own part's groups for it
+ * alone. dg_floor would make them the shared mask, which the floor's block sets back the same frame (the mask, the
+ * union history and the generation flipped twice a frame) */
+static void dg_floor_own(int k, int tri)
+{
+    Dg *d = &dg[k];
+    if (!d->n_chunks || (unsigned)tri >= d->n_tris || d->tri_dg[tri] == d->cur)
+        return;
+    d->cur = d->tri_dg[tri];
+    const unsigned *c = d->coll[d->cur];
+    printf("drawgrp: %d: groups %08x %08x %08x %08x\n", k, c[0], c[1], c[2], c[3]);  /* tests compare builds by it */
+    dg_apply(d, c);
+}
+
 void dg_step(void)
 {
     static unsigned frames;
@@ -420,8 +434,12 @@ int dg_player(V3 feet, ColHit *hit)
     for (int j = 0; j < MAP_INST; j++) {
         ColHit hj;
         if (j != k && mp_inst_col_block(j) >= 0 && (k < 0 || !dg_area(k) || dg_area(j) != dg_area(k)) &&
-            col_floor_block(mp_inst_col_block(j), feet.x, feet.z, feet.y + 0.5f, feet.y - 3, COL_SOLID, &hj))
-            dg_floor(j, hj.tri);
+            col_floor_block(mp_inst_col_block(j), feet.x, feet.z, feet.y + 0.5f, feet.y - 3, COL_SOLID, &hj)) {
+            if (k >= 0 && dg_area(k) && dg_area(j))
+                dg_floor_own(j, hj.tri);  /* the shared mask stays the floor's */
+            else
+                dg_floor(j, hj.tri);
+        }
     }
     *hit = h;
     return k;

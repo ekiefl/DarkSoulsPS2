@@ -655,6 +655,7 @@ static const SSample *pick_wave(const Bank *b, const SEvent *e, int *index)
 }
 
 static void slot_start(int s, Bank *b, const SEvent *e, int smp, float vol, int fade, int emitter);
+static struct { Bank *b; const SEvent *e; int si; float vol; unsigned frame; } fx1;  /* a long one-shot waiting for the ops client */
 
 static int play(Bank *b, const SEvent *e, const float *pos, unsigned owner, int emitter, float gain)
 {
@@ -664,9 +665,11 @@ static int play(Bank *b, const SEvent *e, const float *pos, unsigned owner, int 
         snd_stats.dropped++;
         return -1;
     }
-    if (sm->flags & SF_STREAM) {  /* a long one-shot: the effect stream slot */
+    if (sm->flags & SF_STREAM) {  /* a long one-shot: the effect stream slot; -2 = playing there, no voice */
         slot_start(2, b, e, si, e->vol * gain, 0, 0);
-        return -1;
+        if (ops_busy && !(slots[2].on && slots[2].bank == b && slots[2].smp == si))
+            fx1.b = b, fx1.e = e, fx1.si = si, fx1.vol = e->vol * gain, fx1.frame = frame_no;
+        return slots[2].on && slots[2].bank == b && slots[2].smp == si ? -2 : -1;
     }
     if (!b->ready)
         return -1;
@@ -737,7 +740,7 @@ int snd_play(int type, int id, const float pos[3], unsigned owner)
     float p[3];
     if (pos)
         p[0] = pos[0], p[1] = pos[1], p[2] = pos[2];
-    return play(b, e, pos ? p : NULL, owner, -1, 1) >= 0;
+    return play(b, e, pos ? p : NULL, owner, -1, 1) != -1;
 }
 
 void snd_stop_owner(unsigned owner)
@@ -1312,6 +1315,14 @@ void snd_update(float dt)
     if (amb.e && !ops_busy && amb.b->used) {
         slot_start(1, amb.b, amb.e, amb.si, amb.e->vol, 1, 0);
         amb.e = NULL;
+    }
+    if (fx1.e && !ops_busy) {
+        if (fx1.b->used)
+            slot_start(2, fx1.b, fx1.e, fx1.si, fx1.vol, 0, 0);
+        fx1.e = NULL;
+    } else if (fx1.e && frame_no > fx1.frame + 30) {
+        fx1.e = NULL;
+        snd_stats.dropped++;
     }
 #if SND_LRU
     retry_pump();

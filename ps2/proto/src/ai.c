@@ -646,7 +646,9 @@ static void perceive(Ai *a)
         if (f->damaged)
             seen = 1;
     }
-    int was_seen = a->seen_t < 0.2f;
+    /* seen on the previous update (seen_t was reset to 0 then and has had only this frame's dt added), so the
+     * loss of sight below is raised once at the transition, not on every frame of a time window */
+    int was_seen = a->seen_t <= dt;
     if (seen)
         a->seen_t = 0, a->last_sight = f->target;
     if (heard)

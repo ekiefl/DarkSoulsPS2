@@ -575,6 +575,12 @@ int fx_entity_particles(int id, int kill)
             if (pool[i].set != k || inst[pool[i].inst].entity != id) {
                 i++;
             } else if (kill) {
+                const FxEff *e = &eff[inst[pool[i].inst].eff];  /* (same alive-- as a natural death in step) */
+                for (int r = 0; r < e->n_ref; r++)
+                    if (ref[e->first_ref + r].sys == pool[i].sys) {
+                        emit[emit_first[pool[i].inst] + r].alive--;
+                        break;
+                    }
                 pool[i] = pool[--n_alive];
                 n++;
             } else {
@@ -696,11 +702,17 @@ static void ppos(const Particle *p, const FxSys *s, float out[3])
         out[k] = p->p[k] + p->v[k] * g + s->accel[k] * h;
 }
 
-static void step(float dt, int emit_on)
+/* one < 0: every particle and every on instance of every on set; one >= 0: only instance one of the bound set
+ * (the prewarm of an instance coming into range leaves the other live effects alone) */
+static void step(float dt, int one)
 {
     int was = cur_set;
     for (int i = 0; i < n_alive;) {
         Particle *p = &pool[i];
+        if (one >= 0 && (p->set != was || p->inst != one)) {
+            i++;
+            continue;
+        }
         if (p->set != cur_set)
             bind(p->set);
         p->age += dt;
@@ -726,12 +738,12 @@ static void step(float dt, int emit_on)
         }
         i++;
     }
-    for (int k = 0; emit_on && k < FX_NSETS; k++) {
-        if (!fset[k].on)
+    for (int k = 0; k < FX_NSETS; k++) {
+        if (!fset[k].on || (one >= 0 && k != was))
             continue;
         bind(k);
     for (u32 ii = 0; ii < hdr->n_inst; ii++) {
-        if (!inst_on[ii])
+        if (!inst_on[ii] || (one >= 0 && (int)ii != one))
             continue;
         const FxEff *e = &eff[inst[ii].eff];
         for (int r = 0; r < e->n_ref; r++) {
@@ -749,7 +761,10 @@ static void step(float dt, int emit_on)
                 for (int n = 0; n < s->per_emit && es->alive < s->max_alive; n++) {
                     if ((fx_gov_acc += fx_gov_spawn[gov_level & 3]) < 100)
                         continue;  /* (level 0: never) */
-                    fx_gov_acc -= 100, es->alive++;
+                    fx_gov_acc -= 100;
+                    if (n_alive >= FX_MAX)
+                        break;  /* pool full: spawn() would refuse, so count nothing */
+                    es->alive++;
                     spawn(ii, si);
                 }
             }
@@ -852,7 +867,7 @@ void fx_update(float dt, V3 eye)
                 warm = l < 30 && l > warm ? l : warm;
             }
             for (int n = 0; n < 8; n++)
-                step(warm / 8, 1);
+                step(warm / 8, ii);
         }
         inst_on[ii] = on;
         active += on;
@@ -861,7 +876,7 @@ void fx_update(float dt, V3 eye)
     bind(0);
     for (int b = 0; b < FX_BURSTS; b++)
         bursts[b].t -= dt;
-    step(dt, 1);
+    step(dt, -1);
     fx_stats.active = active;
     fx_stats.particles = n_alive;
     unsigned t1 = ticks();

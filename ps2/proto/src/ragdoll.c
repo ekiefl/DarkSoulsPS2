@@ -364,7 +364,8 @@ static void solve_bodies(Ragdoll *r)
     for (int i = 0; i < r->n; i++)
         for (int j = i + 1; j < r->n; j++) {
             const RagBody *bi = &r->def[i], *bj = &r->def[j];
-            if (bi->parent == j || bj->parent == i || (r->skip[i] >> j & 1))
+            if (bi->parent == j || bj->parent == i || (bi->parent >= 0 && bi->parent == bj->parent) ||
+                (r->skip[i] >> j & 1))
                 continue;
             float dc[3] = {C[i][0] - C[j][0], C[i][1] - C[j][1], C[i][2] - C[j][2]}, rs = R[i] + R[j];
             if (dot3(dc, dc) >= rs * rs)
@@ -491,9 +492,10 @@ void rag_push(Ragdoll *r, const float feet[3], float radius, float height, const
               min = radius + r->def[k].radius;
         if (d >= min || x[1] < feet[1] - 0.2f || x[1] > feet[1] + height)
             continue;
+        float push = min - d;  /* taken before the on-axis case below rewrites d */
         if (d < 1e-3f)
             dx = 1, dz = 0, d = 1;
-        x[0] += dx / d * (min - d), x[2] += dz / d * (min - d);
+        x[0] += dx / d * push, x[2] += dz / d * push;
         r->v[k][0] += vel[0] * 0.5f, r->v[k][2] += vel[2] * 0.5f;  /* ASSUMED: half the walker's speed */
         if (r->asleep)
             r->asleep = 0, r->still = 0, r->age = r->age > MAX_AGE - 3 ? MAX_AGE - 3 : r->age;

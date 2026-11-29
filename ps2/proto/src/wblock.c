@@ -8,6 +8,9 @@ int w_warping;  /* inside settle(): drains and the swap delay are skipped */
 WMask w_hold_m, w_hold_want, w_hold_gone;
 /* WORLD_EV_SHARED: each map's events.bin, kept under its first block's index (map_lead), with the blocks using it */
 static struct { void *buf; unsigned n; int refs; } evm[WORLD_MAX], mtx[WORLD_MAX];
+/* blocks whose collision / map turn-on failed: stage 2 with no objects, enemies or events added (w_turn_off skips
+ * their removal; objects_block_remove would drop a texture set reference this turn-on never took) */
+static WMask w_failed;
 
 void w_step_time(unsigned t0)
 {
@@ -108,6 +111,7 @@ static void turn_on_col(int i)
         map_block_stream_open(i, &r->pk);
     r->state = W_ON;
     r->stage = ok ? 1 : 2;  /* a failed block gets no objects, enemies or events */
+    w_failed = ok ? w_failed & ~WBIT(i) : w_failed | WBIT(i);
     w_hold_gone &= ~WBIT(i);
     world_stats.loaded++;
     world_stats.loads++;
@@ -266,7 +270,9 @@ void w_turn_off(int i)
 {
     BlockRt *r = &w_rt[i];
     unsigned t0 = ticks();
-    if (r->stage == 2) {  /* stage 1: no enemies or events yet; the uploads done so far (r->ent) go below */
+    int full = r->stage == 2 && !(w_failed & WBIT(i));  /* (a failed turn-on: stage 2 with none of it added) */
+    w_failed &= ~WBIT(i);
+    if (full) {  /* stage 1: no enemies or events yet; the uploads done so far (r->ent) go below */
         event_block_off(i);  /* before the collision its hit parts point into goes */
         ev_off(i);           /* (after: another block of the map may take its running events over, event.c) */
         enemy_block_remove(i);
@@ -275,10 +281,10 @@ void w_turn_off(int i)
     if (r->ai_on)  /* WORLD_AI_UNLOAD: after ev_off (events run Lua) and its enemies' goals */
         r->ai_on = 0, enemy_block_ai(i, NULL, 0, 0);  /* (its chunks as listed at the turn-on) */
     nav_unbind(i);  /* WORLD_NAV_LITE (none bound before stage 2): the blob goes with the slot */
-    if (r->stage == 2 || r->ent > E_OBJ)
+    if (full || r->ent > E_OBJ)
         objects_block_remove(i);
     objects_block_untypes(i);  /* WORLD_OBJ_LITE: after its instances (a no-op for a block whose types are not made) */
-    if (r->stage == 2 || r->ent > E_FX)
+    if (full || r->ent > E_FX)
         fx_block_on(i, 0, NULL);
     fx_block_drop(i);  /* WORLD_FX_LITE: tables bound in turn_on_col, also when it goes before stage 2 */
     r->stage = 0;

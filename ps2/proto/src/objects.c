@@ -231,7 +231,7 @@ static int anim_load(GSGLOBAL *gs, int block, const ObjFile *o, int compact)
     Model *tex = o->atex ? mdl_load(o->atex) : NULL;  /* the pack's shared textures (one bone, no triangles) */
     if (tex && mdl_upload(tex, gs, GSO_OBJ) < 0)
         printf("objects: block %d: animated object textures did not fit in VRAM\n", block);
-    int map[MAX_ATYPES];
+    int map[MAX_ATYPES], shared = 0;
     for (unsigned k = 0; k < h->atypes && k < MAX_ATYPES; k++) {
         const unsigned *t = (const unsigned *)(o->atyp + 32 * k);
         map[k] = -1;
@@ -257,10 +257,12 @@ static int anim_load(GSGLOBAL *gs, int block, const ObjFile *o, int compact)
             continue;
         }
         if (tex)
-            mdl_share_textures(ty->model, tex);
+            mdl_share_textures(ty->model, tex), shared = 1;
         memcpy(ty->body, o->body + 48 * t[4], ty->nbodies * sizeof(ABody));
         map[k] = natypes++;
     }
+    if (tex && !shared)
+        mdl_free_textures(tex);  /* no new type took them (all already loaded, or none fit): give the VRAM back */
     if (tex)
         mdl_free(tex);  /* its VRAM textures stay (now the types') */
     free(ablk_part[block]);

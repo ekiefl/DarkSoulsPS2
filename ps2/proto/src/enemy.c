@@ -2034,7 +2034,7 @@ static Ragdoll *rag_take(Enemy *e)
         if (rag_pool[i].asleep)
             k = i;
     for (int i = 0; i < RAG_POOL; i++)
-        if (k < 0 || (!rag_pool[k].asleep && rag_pool[i].age > rag_pool[k].age))
+        if (k < 0 || (rag_owner[k] && !rag_pool[k].asleep && rag_pool[i].age > rag_pool[k].age))
             k = i;
     if (rag_owner[k])
         rag_owner[k]->rag = NULL;
@@ -3103,7 +3103,7 @@ int enemy_entity_damage(int entity, int hp)
             continue;
         e->cc.hp -= hp, e->cc.hit_count++;  /* update_one sees a hit (hostile, damage reaction) */
         if (e->cc.hp <= 0)
-            e->cc.dead = 1;
+            e->cc.hp = -1, e->cc.dead = 1;  /* below 0: the ESD death test f1000() < 0 */
         if (e->ev && e->ev->immortal && e->cc.hp < 1)
             e->cc.hp = 1, e->cc.dead = 0;
         return 1;

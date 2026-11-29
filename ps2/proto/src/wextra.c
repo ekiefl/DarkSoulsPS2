@@ -44,6 +44,10 @@ static unsigned char *far_alloc(unsigned sz, int *in_res)
     }
     if (!w_far_res || sz > w_far_res_size || w_far_old == w_far_res)
         return NULL;  /* (none, or still draining: the next try) */
+    if (w_far_old) {  /* a heap one still drains (old holds its only pointer): the swap after it is freed */
+        w_far_swap = 1;
+        return NULL;
+    }
     /* drawn from the reserve and no heap: let it drain, then read into it. (The boot block is not wanted back for
      * that gap: with it, the swap read the boot block's 1.1 MB of tables back into the heap and took the Burg's heap
      * minimum to 0.42 MB, iso_burg_walls 2026-11-17) */
