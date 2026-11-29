@@ -21,6 +21,8 @@ Output map.bin (little-endian; streams 16-byte aligned, texture data 128-byte al
           u8 sky fog r, g, b, density x 255; u32 fog section offset; pad to 80 bytes
   chunks  {s32 texture; u32 flags, tri count, pos offset, st offset, colour offset; f32 min[3], max[3];
           f32 origin[3], position step}  (64 B)
+          (stream formats: read the UNPACK code word 4 bytes before each offset: pos V3-16 or V3-8 signed,
+          st V2-16, colour V4-8 or V4-5, index V4-8 or V3-8; cell table word 1 bit 3 CELLS_NARROW when any is narrow)
           flags bit 0: cull back faces (FLVER face set flag; front faces are clockwise on screen); bit 1 blended
           (alpha blend, no Z write); bit 2 additive (with bit 1); bit 3 sky (sky fog, no distance cull, drawn first);
           bit 4 foliage: bits 8-15 triangles per tuft, bits 16-23 / 24-31 lowest / highest tuft rank x 255 (tufts
@@ -175,7 +177,8 @@ def main():
         else:
             mapsimp.simplify_meshes(meshes_in, spawn["pos"], nav_v, nav_t, src="tris_in", out="tris_far", eps_fixed=mapcfg.EPS_FAR, far=far,
                         floor=mapcfg.STREAM_D, cells=True, eps_far=min(mapcfg.EPS_FAR, mapcfg.BACKDROP_EPS),
-                        budget=ws_bc if ws_s else None, nav_s=ws_s, env_pad=mapcfg.SIMPLIFY_ENV_FAR)
+                        budget=(ws_bc + (mapsimp.near_cell_keys(meshes_in, far),)) if ws_s else None,
+                        nav_s=ws_s, env_pad=mapcfg.SIMPLIFY_ENV_FAR)
         mapchunks.rss("simplify coarse")
         # near level: no area term (its few px within NEAR_DRAW_R keep thin parts anyway; with it Burg's near level
         # grew 465k -> 650k tris and its largest cell 2.1 -> 3.2 MB)
@@ -272,6 +275,7 @@ def main():
     # chunk vertex streams first (16-byte aligned for VIF UNPACK via DMA REF), then the chunk table
     recs = []
     mapcells.RES_SIZE.clear()
+    mapchunks.reset_narrow()  # CELLS_NARROW (write_cells) for this block's packets only
     for ti, fl, ntri, pos, st, col, lo, hi, org, step, sts in chunks:
         align(16)
         pk, offs, nw = mapchunks.chunk_packet(ti, fl, ntri, pos, st, col)

@@ -37,7 +37,7 @@ import residency  # noqa: E402 (ps2/proto/src/residency.h: the radii, the arena,
 
 RES = residency.RES
 NEAR_R = float(RES["RES_NEAR_R"])  # mapstream.c MS_R0_DRAW
-PIN_R = 64.0    # the soft tier's outer edge (coarse HARD_R..PIN_R); the runtime pins the coarse level to MS_R1_PIN 40 m
+PIN_R = 64.0    # the soft tier's outer edge (coarse HARD_R..PIN_R); the runtime pins the coarse level to RES_PIN_R (HARD_R)
                 # (= HARD_R) and wants the ring beyond at a lower class out to MS_R_HZN 48 m; 64 m keeps the soft-tier log
                 # comparable with the numbers before the Burg plan's B3
 WS_R0, WS_R1_IN, WS_R1 = 30.0, 16.0, 96.0  # export_map.py
@@ -580,7 +580,7 @@ def main(argv):
             hpg[sl] = (((dn < HARD_NEAR_R).astype(np.float64) @ near_g) +
                        (((dn >= HARD_NEAR_R) | ~has_near[None]) & (d < HARD_R)).astype(np.float64) @ coarse_g +
                        (d < HARD_R).astype(np.float64) @ kept_g) * on[sl]
-            soft[sl] = (((d >= HARD_R) & (d < PIN_R)).astype(np.float64) @ coarse) * on[sl] + far[sl]
+            soft[sl] = ((((d >= HARD_R) & (d < PIN_R)) | ((dn < HARD_NEAR_R) & has_near[None])).astype(np.float64) @ coarse) * on[sl] + far[sl]
             nws[sl] = (dn < WS_R0).astype(np.float64) @ near
             cws[sl] = ((d >= WS_R1_IN) & (d < WS_R1)).astype(np.float64) @ coarse
         # the slices on threads (numpy lets go of the GIL in these array passes): every spot's row is its own sum, and

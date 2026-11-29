@@ -278,7 +278,7 @@ int mp_draw_pictures(int sk, const float e[3])
             GSTEXTURE *t = cls ? tc_get(pano_tex + c->tex, 0) : NULL;
             if (!t)
                 continue;
-            vu1_add_ex(t, 0, VU1_FOG | (cls == 2 ? VU1_CLIP : 0), c->tris, pano + c->pos, pano + c->st, pano + c->col,
+            vu1_add_ex(t, 0, VU1_FOG | VU1_WIDE | (cls == 2 ? VU1_CLIP : 0), c->tris, pano + c->pos, pano + c->st, pano + c->col,
                        c->org, c->flags & CHUNK_ST1K ? 1024.0f : 4096.0f);
             drawn += c->tris, pano_drawn += c->tris;
         }
@@ -338,6 +338,8 @@ int mp_draw_hz_fades(const float e[3], float a, float b, float fmin)
     return drawn;
 }
 
+unsigned fade_miss;  /* chunks mp_draw_near_fades found not resident (read by the stream: line) */
+
 /* The first n entries of nrfade. Returns the triangles drawn. */
 int mp_draw_near_fades(const float e[3])
 {
@@ -362,7 +364,11 @@ int mp_draw_near_fades(const float e[3])
             if (!(c->flags & CHUNK_COARSE) || !hz_covers(c->flags) || (c->flags & CHUNK_BACKDROP))
                 continue;
             const unsigned char *base = mp_res_base(mk, no);
-            if (!base || !dg_shown(nrfade[i].k, no))
+            if (!base) {
+                fade_miss++;  /* a fading cell's coarse chunk is gone: the fade is partial (stream: line) */
+                continue;
+            }
+            if (!dg_shown(nrfade[i].k, no))
                 continue;
             int cls = mp_visible(c, e, 0);
             if (cls)

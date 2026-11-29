@@ -20,7 +20,17 @@ typedef struct {
  * the frozen residency design, 2026-11-12): the near level's distance (map.c's switch, mapstream's near ranks)
  * is measured to the box clipped to the cube. Both levels lock the cell's cuts, so the switch stays
  * watertight; frustum and horizon tests keep the whole box. */
+#define CELLS_VIFPKT 1u
 #define CELLS_KEYS 2u
+#define CELLS_MATCLS 4u
+#define CELLS_NARROW 8u
+/* the flag bits (cell table word 1 bits 0-7) this build reads; a table with another bit set was written for a
+ * layout it would misread (mapblock.c refuses it) */
+#define CELLS_KNOWN (CELLS_VIFPKT | CELLS_KEYS | CELLS_MATCLS | CELLS_NARROW)
+#ifndef MAP_COARSE_UNMARK
+#define MAP_COARSE_UNMARK 0   /* 1: map.c does not mark a near-drawn cell's coarse items (TECH_DEBT map-54) */
+#endif
+int mapstream_near_in(int k, unsigned c);  /* every near part of block k's cell c resident (msplan.c ms_near_in) */
 #define CELL_GRID 32.0f
 static inline const short *cell_keys(const MapCell *tab, unsigned n)
 {

@@ -88,8 +88,9 @@ static void tile_index(MapInst *mi)
 }
 
 /* a visible cell's resident chunks not in yet (*miss 1; 2: one the horizon does not stand for, with a horizon; *mcov:
- * one it does), skipping those the horizon stands for beyond HZN_R (hzf) */
-void mp_miss_scan(const MapInst *m, int k, int ci, int hzf, int has_hz, int *miss, int *mcov)
+ * one it does), skipping those the horizon stands for beyond HZN_R (hzf) and, with unmark, the coarse ones (the
+ * cell's near level draws: MAP_COARSE_UNMARK) */
+void mp_miss_scan(const MapInst *m, int k, int ci, int hzf, int has_hz, int *miss, int *mcov, int unmark)
 {
     const Cell *ce = &m->cells[ci];
     const Chunk *chunks = m->chunks;
@@ -103,7 +104,7 @@ void mp_miss_scan(const MapInst *m, int k, int ci, int hzf, int has_hz, int *mis
         /* a chunk the camera cannot see is not read (pvs.c), nor one the draw groups hide (drawgrp.c, mapstream.c
          * MS_DG): neither is a hole. Counted as missing, a cell whose coarse chunks are hidden stand-ins drew its
          * horizon inside HZN_R for good (Firelink's cell 47 seen from the Burg: report3's 99.5 %, 2026-11-08) */
-        if (!mp_res_base(m, order[j]) && !(fl & CHUNK_GRASS) &&
+        if (!(unmark && (fl & CHUNK_COARSE)) && !mp_res_base(m, order[j]) && !(fl & CHUNK_GRASS) &&
             pvs_chunk(k, (unsigned)ci, order[j]) && dg_shown(k, order[j])) {
             *miss = 1;
             if (hz_covers(fl))
@@ -120,10 +121,10 @@ unsigned mp_lpool_top, mp_lpool_gen = 1, mp_lpool_builds, mp_lpool_resets;
 /* miss_scan from the cell's items (ib: their bases, NULL = not in; ib[t] of item i0 + t): only the chunks of items not
  * in are looked at, in chunk order as miss_scan does */
 void mp_miss_items(const MapInst *m, int k, int ci, int hzf, int has_hz, const unsigned char *const *ib, unsigned i0,
-                       unsigned ni, int *miss, int *mcov)
+                       unsigned ni, int *miss, int *mcov, int unmark)
 {
     for (unsigned t = 0; t < ni; t++) {
-        if (ib[t] || (m->rflag[i0 + t] & RI_GRASS))
+        if (ib[t] || (m->rflag[i0 + t] & RI_GRASS) || (unmark && (m->rflag[i0 + t] & RI_COARSE)))
             continue;
         const unsigned *rr = m->rrange[i0 + t];
         for (unsigned j = rr[0]; j < rr[0] + rr[1]; j++) {
@@ -333,6 +334,14 @@ int map_block_init(int k, const void *tab, const void *res, int col_block)
     m->nctab = *(const unsigned *)(cel_bin + hdr->cell_off);
     m->ckeys = cell_keys(m->ctab, m->nctab);
     m->pkt = ((const unsigned *)(cel_bin + hdr->cell_off))[1] & 1 ? VU1_PKT : 0;
+    {
+        unsigned cf = ((const unsigned *)(cel_bin + hdr->cell_off))[1] & 0xFFu;
+        if (cf & ~CELLS_KNOWN) {
+            printf("TEST error: map block %d: unknown cell flags 0x%x (re-export the map)\n", k, cf & ~CELLS_KNOWN);
+            return 0;
+        }
+        m->narrow = (cf & CELLS_NARROW) != 0;  /* the chunk_vu1_fmt cache is made with the chunk table (below) */
+    }
     {   /* the VU1 layout its packets were written for (tools/mapcells.py: cell table word 1 bits 8-31, Polaris 1.5) */
         unsigned stamp = ((const unsigned *)(cel_bin + hdr->cell_off))[1] >> 8;
         static unsigned unstamped;  /* blocks noted (an export from before the stamp: say so once a block, no error) */
@@ -346,6 +355,8 @@ int map_block_init(int k, const void *tab, const void *res, int col_block)
         }
     }
     m->chunks = (const Chunk *)(map_bin + hdr->chunk_off);
+    free(m->cfmt);
+    m->cfmt = m->narrow ? calloc(hdr->chunks, 1) : NULL;  /* (NULL: chunk_vu1_fmt reads the code qwords each draw) */
     m->fog_rows = *(const unsigned *)(tex_bin + hdr->fog_off);
     m->fog_ntris = ((const unsigned *)(tex_bin + hdr->fog_off))[1];
     m->fog_row = (const FogRow *)(tex_bin + hdr->fog_off + 16);
@@ -428,8 +439,8 @@ static void block_drop(int k, int keep_dg)
     if (mp_pfog_row == m->fog_row)  /* the player's rows were this block's: back to the boot block's */
         mp_pfog_row = mp_inst[0].fog_row ? mp_inst[0].fog_row : NULL, mp_pfog_rows = mp_inst[0].fog_row ? mp_inst[0].fog_rows : 0,
         mp_fog_area = 0;
-    free(m->citem), free(m->rrange), free(m->rflag);
-    m->rrange = NULL, m->rflag = NULL, m->nritem = 0;
+    free(m->citem), free(m->rrange), free(m->rflag), free(m->cfmt);
+    m->rrange = NULL, m->rflag = NULL, m->nritem = 0, m->cfmt = NULL, m->narrow = 0;
     m->hdr = NULL, m->ctab = NULL, m->ckeys = NULL, m->nctab = 0, m->streams = NULL, m->ntex = 0, m->res_cells = 0, m->citem = NULL;
     m->hz_cell = NULL, m->hz_chunk = NULL, m->hz_base = NULL;
     m->on = 0;
@@ -473,8 +484,8 @@ void map_boot_lean(void)
     free(m->order), free(m->sky), free(m->cells), free(m->tiles), free(m->tcell);
     m->indexed = NULL, m->order = m->sky = NULL, m->cells = NULL, m->ncells = m->nsky = 0;
     m->tiles = NULL, m->tcell = NULL, m->ntiles = 0;
-    free(m->citem), free(m->rrange), free(m->rflag);
-    m->rrange = NULL, m->rflag = NULL, m->nritem = 0, m->citem = NULL, m->res_cells = 0;
+    free(m->citem), free(m->rrange), free(m->rflag), free(m->cfmt);
+    m->rrange = NULL, m->rflag = NULL, m->nritem = 0, m->citem = NULL, m->res_cells = 0, m->cfmt = NULL, m->narrow = 0;
     /* no header: nothing of it is drawn or indexed (as a dropped block); fog rows, navmesh and textures stay */
     m->hdr = NULL, m->chunks = NULL, m->ctab = NULL, m->ckeys = NULL, m->nctab = 0;
     m->hz_cell = NULL, m->hz_chunk = NULL, m->hz_base = NULL;
@@ -685,15 +696,20 @@ void map_block_dg(int k, void *pack)
 #endif
 }
 
-/* bytes of the streams of resident chunks [a, b) (export_map.py writes pos, st, colour per chunk, each 16-byte
- * aligned, chunk after chunk in table order, each after a VIF code qword: VU1_PKT): [*lo, return) in mapres.bin */
-static unsigned chunk_range(const Chunk *chunks, unsigned a, unsigned b, unsigned *lo)
+/* bytes of the streams of resident chunks [a, b) of n (export_map.py writes pos, st, colour per chunk, each 16-byte
+ * aligned, chunk after chunk in table order, each after a VIF code qword: VU1_PKT): [*lo, return) in mapres.bin.
+ * The stream formats are in the code qwords (vu1.h chunk_fmt), which are not loaded yet here: the end is the wide
+ * layout's (the largest a chunk can take), cut to where the next chunk's pos code qword starts (exact when the
+ * chunk's streams are narrow, tools/mapchunks.py MAP_NARROW / MAP_COL5) */
+static unsigned chunk_range(const Chunk *chunks, unsigned n, unsigned a, unsigned b, unsigned *lo)
 {
     unsigned l = ~0u, h = 0;
     for (unsigned j = a; j < b; j++) {
         const Chunk *c = &chunks[j];
         unsigned e = c->nv ? (CHUNK_IDX(c) + c->tris * 4u + 15) & ~15u  /* the triangle stream is the last */
                            : (c->col + c->tris * 12 + 15) & ~15u;  /* colour u8x4 per corner, the last stream */
+        if (j + 1 < n && chunks[j + 1].pos - 16 > c->col && chunks[j + 1].pos - 16 < e)
+            e = chunks[j + 1].pos - 16;
         l = c->pos - 16 < l ? c->pos - 16 : l;  /* from pos's code qword (VU1_PKT sends from there) */
         h = e > h ? e : h;
     }
@@ -738,18 +754,19 @@ static void res_open(int k, const void *pack)
         if (i < nctab)
             last = e > last ? e : last;
         for (unsigned j = a; j < e;) {  /* whole chunks [j, g) up to RES_ITEM bytes (at least one) */
-            unsigned lo, hi = chunk_range(chunks, j, j + 1, &lo), g = j + 1, l2, h2;
+            unsigned lo, hi = chunk_range(chunks, hdr->chunks, j, j + 1, &lo), g = j + 1, l2, h2;
             /* coarse chunks in items of their own (MS_RES_COARSE: they go while the cell's near level is in), and
              * foliage too (MS_RES_GRASS: only near the player) */
             unsigned coarse = chunks[j].flags & (CHUNK_COARSE | CHUNK_GRASS);
             while (g < e && (chunks[g].flags & (CHUNK_COARSE | CHUNK_GRASS)) == coarse &&
-                   (h2 = chunk_range(chunks, g, g + 1, &l2)) - lo <= RES_ITEM && l2 >= lo)
+                   (h2 = chunk_range(chunks, hdr->chunks, g, g + 1, &l2)) - lo <= RES_ITEM && l2 >= lo)
                 hi = h2 > hi ? h2 : hi, g++;
             unsigned far = 0, cov = i < nctab && mi->hz_cell && (mi->hz_cell[i].flags & 1);
             for (unsigned c = j; c < g; c++)
                 citem[c] = (unsigned short)m, far |= chunks[c].flags & CHUNK_BACKDROP, cov &= hz_covers(chunks[c].flags);
             rr[m][0] = j, rr[m][1] = i < nctab ? g - j : 0, rr[m][2] = i;
-            rf[m] = (cov ? RI_COV : 0) | (coarse & CHUNK_GRASS ? RI_GRASS : 0);
+            rf[m] = (cov ? RI_COV : 0) | (coarse & CHUNK_GRASS ? RI_GRASS : 0) |
+                    ((coarse & CHUNK_COARSE) && i < nctab && ctab[i].near ? RI_COARSE : 0);  /* as MS_RES_COARSE below */
             it[m++] = (MapResItem){roff + lo, lo, hi - lo,
                                    i < nctab ? i | (far ? MS_RES_FAR : 0) |
                                                    ((coarse & CHUNK_COARSE) && ctab[i].near ? MS_RES_COARSE : 0) |

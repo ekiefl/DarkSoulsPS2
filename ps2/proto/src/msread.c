@@ -265,6 +265,7 @@ int ms_issue(void)
         /* MS_LIFE: the page kind it goes to (the pinned coarse level stays, near parts and read-ahead go soon) */
         unsigned gtag = it_res(m, g) ? m->rit[g - m->ncell].tag : 0;
         int kind = (gtag & MS_RES_TEX) && gb <= (MS_SMALL_KB << 10) ? MS_K_SMALL :
+                   MAP_COARSE_UNMARK && (gtag & MS_RES_COARSE) ? MS_K_SHORT :
                    it_res(m, g) && !(gtag & MS_RES_TEX) && (w.cls == C_PIN0 || w.cls == C_PIN || w.cls == C_VIEW) ? MS_K_LONG : MS_K_SHORT;
         if (nr && msa_pools_on() && gb <= MS_PAGE &&
             !(it_res(m, g) && (m->rit[g - m->ncell].tag & (MS_RES_SKY | MS_RES_FAR))))

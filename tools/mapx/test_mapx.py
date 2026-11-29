@@ -523,8 +523,10 @@ def check_chunks(rng):
         ref = em.build_chunks(meshes, verts, tris, uvs, textures, centre, fol, bkey, tcells if stream else None,
                               dgs if dgon else None, ents)
     ref_l = lists()
+    ref_g = mapchunks.CORNER_G[0].tolist()
     with contextlib.redirect_stdout(io.StringIO()) as f2:
         got, nm, nt = em.build_chunks_c(L, entries, textures, centre, bkey, stream, dgon)
+    same(ref_g, mapchunks.CORNER_G[0].tolist(), "per-corner G")  # grow_batches' corner ids (MAP_MESHLET=1)
     same(f1.getvalue(), f2.getvalue(), "chunks log")
     same((len(meshes), len(tris)), (nm, nt), "chunks counts")
     for a, b in zip(ref, got):
@@ -548,10 +550,17 @@ def check_chunks(rng):
 
 
 if __name__ == "__main__":
-    tot = 0
-    for k in range(seed, seed + count):
-        tot += check_chunks(np.random.default_rng(k))
-    print(f"mapx: flatten + build_chunks identical to the Python code on {count} random scenes ({tot} chunks)")
+    import mapchunks
+    mapchunks.CORNER_G[:] = [None]
+    ml0 = mapcfg.MESHLET
+    for ml in (False, True):  # split_batch's median cuts, then grow_batches (mx_grow_batches)
+        mapcfg.MESHLET, tot = ml, 0
+        for k in range(seed, seed + count):
+            tot += check_chunks(np.random.default_rng(k))
+        print(f"mapx: flatten + build_chunks identical to the Python code on {count} random scenes ({tot} chunks), "
+              f"MAP_MESHLET={int(ml)}")
+    mapcfg.MESHLET = ml0
+    mapchunks.CORNER_G[:] = []
 
 
 # ---- stage 4: gather helpers ----

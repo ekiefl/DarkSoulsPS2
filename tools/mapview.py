@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import export_map
 import mapcfg
 import mapchunks
+import mapstreams
 
 
 def load_map_bin(path):
@@ -32,15 +33,10 @@ def load_map_bin(path):
             R.append(lo + (hi - lo) * (np.arange(n) // per + 0.5) / max(1, n // per))
         else:
             R.append(np.zeros(n))
-        if nv:  # indexed chunk: shared vertices, then the triangle stream (u8 x4) after the colours' code qword
-            ix = np.frombuffer(b, np.uint8, n * 4, co + -(-4 * nv // 16) * 16 + 16).reshape(n, 4)[:, :3]
-            pv = np.frombuffer(b, np.int16, nv * 3, po).reshape(nv, 3)[ix]
-            sv = np.frombuffer(b, np.uint16, nv * 2, so).reshape(nv, 2)[ix]
-            cv = np.frombuffer(b, np.uint8, nv * 4, co).reshape(nv, 4)[ix]
-        else:
-            pv = np.frombuffer(b, np.int16, n * 9, po).reshape(n, 3, 3)
-            sv = np.frombuffer(b, np.uint16, n * 6, so).reshape(n, 3, 2)
-            cv = np.frombuffer(b, np.uint8, n * 12, co).reshape(n, 3, 4)
+        pv, sv, cv, ix = mapstreams.decode_streams(b, struct.unpack_from(mapstreams.REC_FMT, b, och + 64 * i))
+        if ix is not None:  # indexed chunk: shared vertices + triangle stream
+            pv, sv, cv = pv[ix], sv[ix], cv[ix]
+        pv, sv, cv = pv.reshape(n, 3, 3), sv.reshape(n, 3, 2), cv.reshape(n, 3, 4)
         P.append(org + step * pv.astype(np.float32))
         ST.append(sv / (1024.0 if fl & mapcfg.CHUNK_ST1K else 4096.0))
         C.append(cv)

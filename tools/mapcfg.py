@@ -281,3 +281,8 @@ SIMPLIFY_REFIT = os.environ.get("SIMPLIFY_REFIT", "1") == "1"
 from vu1layout import L as _VU1L  # noqa: E402 (tools/vu1/layout.py: the VU1 memory contract, Polaris 1.5)
 CHUNK_TRIS = _VU1L.CHUNK_TRIS  # per VU1 batch: 7 header qwords + 3 qwords per vertex = 493 qw, the VU buffer (OFFSET 493): the limit
 CHUNK_GRID = float(os.environ.get("CHUNK_GRID", 32.0))  # metres: triangles are grouped by the grid cell of their centroid
+# MAP_MESHLET=1 (the default): a group's batches grown over shared corners (mapchunks.grow_batches); 0: split_batch's
+# median cuts; a batch keeps <= MESHLET_MAXV welded corners so its indexed form fits vu1clip's indexed entry
+# (MAPI_HDR 8 + 3 x 90 vertices + 54 triangles = 332 <= CLIPI_MAX 336)
+MESHLET = os.environ.get("MAP_MESHLET", "1") == "1"
+MESHLET_MAXV = 90

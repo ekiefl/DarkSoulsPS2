@@ -19,7 +19,7 @@ LINE = re.compile(r"hitch: t (\d+) s frames (\d+) avg (\d+) max (\d+) ms over50 
 # the streamer's Burg gates (plan step B0), one line a period after the hitch line
 STREAM = re.compile(r"stream: t (\d+) s room (\d+) near (\d+)(?: items (\d+))? \| due near drawn coarse median (\d+) max (\d+) \| "
                     r"hzn inside ([\d.]+) s \| pop-ins (\d+)(?: \| lent near dropped (\d+))?(?: \| plan cut (\d+) near (\d+))?"
-                    r"(?: \| hole (\d+) short (\d+) soft (\d+))?(?: \| soft_drop (\d+))?")
+                    r"(?: \| hole (\d+) short (\d+) soft (\d+))?(?: \| soft_drop (\d+))?(?: \| fade_miss (\d+))?")
 KEYS = ["t", "frames", "avg", "max", "o50", "o100", "o200", "worst", "heap", "largest", "afree", "arun", "other",
         "reads", "read_kb", "again", "again_kb", "thrash", "thrash_kb", "drops", "evicts", "evict_kb", "blocks", "block_kb", "flips", "flops",
         "loads", "load_max", "spikes", "spikes_cut", "allocfail", "allocfail_kb", "x", "y", "z", "block", "top"]
@@ -53,7 +53,7 @@ def parse_stream(path):
                         "due_med": int(g[3]), "due_max": int(g[4]), "hzn_s": float(g[5]), "popins": int(g[6]),
                         "lent_near": int(g[7] or 0), "cut": int(g[8] or 0), "cut_near": int(g[9] or 0),
                         "hole": int(g[10] or 0), "short": int(g[11] or 0), "soft": int(g[12] or 0),
-                        "soft_drop": int(g[13] or 0)})
+                        "soft_drop": int(g[13] or 0), "fade_miss": int(g[14] or 0)})
     return out
 
 
@@ -70,6 +70,7 @@ def stream_summary(rows, t_min=30):
     return {"periods": len(rows), "room": sum(r["room"] for r in rows), "room_near": sum(r["room_near"] for r in rows),
             "hole": sum(r["hole"] for r in rows), "short": sum(r["short"] for r in rows),
             "soft": sum(r["soft"] for r in rows), "soft_drop": sum(r["soft_drop"] for r in rows),
+            "fade_miss": sum(r["fade_miss"] for r in rows),
             "near_items": sum(r["near_items"] for r in rows) if all(r["near_items"] >= 0 for r in rows) else None,
             "popins": sum(r["popins"] for r in rows), "lent_near": sum(r["lent_near"] for r in rows),
             "cut": max(r["cut"] for r in rows), "cut_near": max(r["cut_near"] for r in rows), "due_med": meds[len(meds) // 2],

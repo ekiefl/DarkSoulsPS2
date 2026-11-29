@@ -174,12 +174,13 @@ static const void *water_colours(const GSTEXTURE *t, const unsigned char *base, 
     for (int i = 0; i < 3; i++)
         fc[i] = k[8 + i] / 255.0f;
     int ip = (int)pw;
-    const short *p = (const short *)(base + c->pos);
     float s = c->step;
     const float *tab = pw == (float)ip ? NULL : water_tab_get(k[13], pw);  /* x^pw table of this power (NULL: no slot) */
     unsigned wl0 = mp_on ? ticks() : 0;
     wl_v += nv;
-    for (unsigned v = 0; v < nv; v++, p += 3) {
+    for (unsigned v = 0; v < nv; v++) {
+        int p[3];
+        chunk_pos3(base, c, v, p);
         float dx = mp_cam[0] - (c->org[0] + s * p[0]), dy = mp_cam[1] - (c->org[1] + s * p[1]),
               dz = mp_cam[2] - (c->org[2] + s * p[2]), l2 = dx * dx + dy * dy + dz * dz;
         float cs = MAP_WATER && l2 > 1e-6f ? fabsf(dy) / sqrtf(l2) : 0.5f, x = 1 - cs, xp = 1;
@@ -270,7 +271,8 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
                 vu1_mip(mxl, k, mt);
         }
         int pkt = n == c->tris ? m->pkt : 0;  /* a foliage prefix sends its streams one by one */
-        int vm = (mode & R_FOG ? VU1_FOG : 0) | (mode & R_BLEND ? VU1_BLEND : 0) | vclip | edge | pkt;
+        int fm = chunk_vu1_fmt(m, no, base, c);  /* the stream formats, cached per chunk (map_i.h) */
+        int vm = (mode & R_FOG ? VU1_FOG : 0) | (mode & R_BLEND ? VU1_BLEND : 0) | vclip | edge | pkt | fm;
         const void *colp = base + c->col;
         if (mp_row(m, c)->passes & MP_FRESNEL) {  /* water: colour and opacity per vertex (water_colours) */
             const void *wc = water_colours(t, base, c, n);
@@ -278,7 +280,7 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
                 colp = wc, vm |= VU1_COLCP;
         }
         if (c->nv)  /* indexed (whole chunks only: foliage, the only prefix drawer, stays in lists) */
-            vu1_add_idx(t, c->flags & CHUNK_CULL, vm, n, c->nv, base + c->pos, base + c->st, colp, base + CHUNK_IDX(c),
+            vu1_add_idx(t, c->flags & CHUNK_CULL, vm, n, c->nv, base + c->pos, base + c->st, colp, base + chunk_idx_off_fm(base, c, fm),
                         c->org, st_k);
         else
             vu1_add_ex(t, c->flags & CHUNK_CULL, vm, n, base + c->pos, base + c->st, colp, c->org, st_k);
@@ -298,7 +300,7 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
         if ((passes & MP_RELIEF) && !zs_nobump)  /* normal-map relief pass (bump.c: the boot
                                                                             * block, and a world block while it is full) */
             bump_add((int)(m - mp_inst), no, dd, c->flags & CHUNK_CULL, vclip | pkt, n, c->nv, base + c->pos,
-                     base + c->st, base + c->col, c->nv ? base + CHUNK_IDX(c) : NULL, c->org, st_k);
+                     base + c->st, base + c->col, c->nv ? base + chunk_idx_off(base, c) : NULL, c->org, st_k);
         if ((passes & MP_ENV_SPEC) && !zs_nobump && !vclip && n == c->tris)  /* the specular pass (spec_draw) */
             mp_spec_add(m, base, c, dd);
         MP_END(MP_BUMP)
@@ -323,12 +325,13 @@ static int draw_hz_(const MapInst *m, const Chunk *c, int cls, int mode, int cul
     } else
         mp_box_depth(c, mp_cam, &zmax, NULL);
     int edge = zmax > mp_edge_z && !(c->flags & CHUNK_BACKDROP) ? VU1_EDGE : 0;
+    mode |= VU1_WIDE;  /* hzn.bin streams are always wide (tools/horizon.py's own builders, TECH_DEBT map-53) */
     if (c->nv) {  /* indexed (horizon.py HZN_IDX, the default): vu1mapi, or vu1clip's indexed entry at the near plane;
                    * the st stream is the colours (read, unused with TME off) */
         if (c->tris > VU1_IDX_TRIS)
             return 0;
         vu1_add_idx(NULL, cull, VU1_FOG | VU1_FLAT | mode | (cls == 2 ? VU1_CLIP : edge), c->tris, c->nv, m->hz_base + c->pos,
-                    m->hz_base + c->st, m->hz_base + c->col, m->hz_base + CHUNK_IDX(c), c->org, 4096.0f);
+                    m->hz_base + c->st, m->hz_base + c->col, m->hz_base + chunk_idx_off_fm(m->hz_base, c, VU1_WIDE), c->org, 4096.0f);
         map_vu1_batches++;
         return c->tris;
     }

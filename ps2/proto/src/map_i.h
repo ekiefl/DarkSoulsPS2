@@ -57,7 +57,34 @@ typedef struct { float begin, end, max; unsigned char rgb[4]; } SkyRow;
 /* tris | nv << 16 on disc: nv = 0: unindexed lists (pos / st / col: one entry per corner); nv > 0: an indexed chunk
  * (tools/export_map.py index_chunk): nv shared vertices, then a triangle stream after the colours (chunk_idx) */
 typedef struct { int tex; unsigned flags; unsigned short tris, nv; unsigned pos, st, col; float mn[3], mx[3], org[3], step; } Chunk;
-/* offset of an indexed chunk's triangle stream (u8 x4 per triangle, after its own VIF code qword) */
+/* a map.bin / hzn.bin chunk's streams through their formats (vu1.h chunk_fmt: the code qword in front of each stream;
+ * not pano.bin chunks, which have none; base = the chunk's data):
+ * vertex i's position (s16 / s8 x3), vertex i's colour (u8 x4, R low), the triangle stream's offset (after the
+ * colours and the triangle stream's own VIF code qword), its bytes per triangle (4 or 3) and triangle t's vertices */
+static inline void chunk_pos3(const unsigned char *base, const Chunk *c, unsigned i, int out[3])
+{
+    chunk_pos3_raw(base + c->pos, chunk_fmt(base + c->pos), i, out);
+}
+static inline u32 chunk_rgba(const unsigned char *base, const Chunk *c, unsigned i)
+{
+    return chunk_rgba_raw(base + c->col, chunk_fmt(base + c->col), i);
+}
+static inline unsigned chunk_idx_off(const unsigned char *base, const Chunk *c)
+{
+    unsigned cb = fmt_bytes(chunk_fmt(base + c->col));
+    return c->col + ((c->nv * cb + 15) & ~15u) + 16;
+}
+static inline unsigned chunk_idx_stride(const unsigned char *base, const Chunk *c)
+{
+    return fmt_bytes(chunk_fmt(base + chunk_idx_off(base, c)));
+}
+static inline void chunk_idx3(const unsigned char *base, const Chunk *c, unsigned t, unsigned out[3])
+{
+    unsigned o = chunk_idx_off(base, c);
+    chunk_idx3_raw(base + o, chunk_fmt(base + o), t, out);
+}
+/* the wide (V4-8 colour) layout's triangle stream offset: the most a chunk's streams can take before its triangle
+ * stream (mapblock.c chunk_range, before the chunk's code qwords are loaded); with the data use chunk_idx_off */
 #define CHUNK_IDX(c) ((c)->col + (((c)->nv * 4u + 15) & ~15u) + 16)
 
 #define MAX_TEX 128
@@ -175,6 +202,7 @@ typedef struct {
     unsigned char why[5];                /* pop-in metric: in-view waiting draws by mapstream_why's reason 1..5 */
     unsigned char lv, lv_prev;           /* hitch.c: level drawn (1 hole, 2 horizon, 3 coarse, 4 near), the one before */
     unsigned char nfade;                 /* NEAR_FADE: map draws left of its coarse level fading out over the near one */
+    unsigned char near_drawn;            /* MAP_COARSE_UNMARK: the last draw drew its near level */
     unsigned short lv_seen, lv_fr;       /* the draw it was last in view, the draw its level last changed */
     /* MAP_TWO_PASS: the cell's draw list (chunks that pass the level / stream / draw-group / visibility-row filters)
      * kept from the draw that built it: valid while lgen is the list pool's generation and lkey the cell's key */
@@ -234,12 +262,36 @@ typedef struct {
     unsigned nritem;
     int on, col_block;
     int pkt;  /* VU1_PKT: the chunk streams are VIF packets (DSM5 cell table flags bit 0, export_map.py CELLS_VIFPKT) */
+    int narrow;            /* CELLS_NARROW: some chunk streams are narrow (tools/mapchunks.py MAP_NARROW / MAP_COL5) */
+    unsigned char *cfmt;   /* narrow: per resident chunk its formats once read (chunk_vu1_fmt), 0 = not yet */
     /* horizon (HZN_R): per cell table entry its box and chunks, the chunk records, the base their offsets add to */
     const HzCell *hz_cell;
     const Chunk *hz_chunk;
     const unsigned char *hz_base;
     int hz_only;  /* world.c WORLD_KEPT_HZN: a kept-only block, its horizon drawn alone (map_block_lean) */
 } MapInst;
+/* the vu1_add_* mode bits for chunk no's stream formats (vu1.h VU1_FMT): VU1_WIDE when the block has no narrow
+ * stream, else the formats from m->cfmt, read from the code qwords the first time the chunk is drawn (chunk records
+ * of near parts, not in m->chunks, read them each time) */
+static inline int chunk_vu1_fmt(const MapInst *m, unsigned no, const unsigned char *base, const Chunk *c)
+{
+    if (!m->narrow)
+        return VU1_WIDE;
+    unsigned char *f = m->cfmt && c == m->chunks + no ? m->cfmt + no : NULL;
+    if (f && *f)
+        return (*f & 0x7F) << 9 | VU1_FMT;
+    int fm = fmt_mode(chunk_fmt(base + c->pos), chunk_fmt(base + c->col), c->nv ? chunk_fmt(base + chunk_idx_off(base, c)) : 0);
+    if (f)
+        *f = 0x80 | (unsigned char)(fm >> 9);
+    return fm;
+}
+/* chunk_idx_off with the formats in mode bits (no read of the colour stream's code qword) */
+static inline unsigned chunk_idx_off_fm(const unsigned char *base, const Chunk *c, int fm)
+{
+    if (!(fm & (VU1_FMT | VU1_WIDE)))
+        return chunk_idx_off(base, c);
+    return c->col + ((c->nv * (fm & VU1_C5 ? 2u : 4u) + 15) & ~15u) + 16;
+}
 
 /* the fog drawn now (begin, end, max, r, g, b) and the character light (ambient rgb, sun rgb, sun direction xyz),
  * moving towards fog_row[fog_area] */
@@ -266,6 +318,7 @@ extern int map_vu1_batches, map_ee_tris;
 #endif
 #define RI_COV 1    /* MapInst.rflag: every chunk of the item hz_covers (its tag has MS_RES_LOD) */
 #define RI_GRASS 2  /* ... the item holds foliage (MS_RES_GRASS) */
+#define RI_COARSE 4 /* ... the item holds coarse chunks of a cell with a near level (MS_RES_COARSE) */
 #define CELL_ITEMS 32  /* resident items of one cell the pre-pass holds (more: that cell takes the per-chunk loop) */
 #ifndef LPOOL_N
 #define LPOOL_N 12288
@@ -287,11 +340,11 @@ int mp_vis(int k, unsigned id);
 unsigned mp_vis_gen(int k);
 int mp_visible(const Chunk *c, const float *e, int sky);
 int mp_draw_hz(const MapInst *m, const Chunk *c, int cls, int mode, int cull);
-void mp_miss_scan(const MapInst *m, int k, int ci, int hzf, int has_hz, int *miss, int *mcov);
+void mp_miss_scan(const MapInst *m, int k, int ci, int hzf, int has_hz, int *miss, int *mcov, int unmark);
 extern unsigned short mp_lpool[LPOOL_N];
 extern unsigned mp_lpool_top, mp_lpool_gen, mp_lpool_builds, mp_lpool_resets;
 void mp_miss_items(const MapInst *m, int k, int ci, int hzf, int has_hz, const unsigned char *const *ib, unsigned i0,
-                       unsigned ni, int *miss, int *mcov);
+                       unsigned ni, int *miss, int *mcov, int unmark);
 unsigned mp_list_build(const MapInst *m, int k, int ci, int nd, int use_hz, const unsigned char *const *ib,
                            unsigned i0, const unsigned char *const *nbp, unsigned np, unsigned jb, unsigned je,
                            unsigned short *ls, unsigned *cut);

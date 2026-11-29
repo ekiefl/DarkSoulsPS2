@@ -36,6 +36,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "meshopt"))
+import mapstreams  # noqa: E402
 import meshopt  # noqa: E402
 import texmap  # noqa: E402
 import world_budget as wb  # noqa: E402
@@ -57,19 +58,13 @@ REFERENCE = [
 def decode_chunk(b, rec, base):
     """one 64-byte chunk record at rec (stream offsets relative to base) -> (texture, flags, pos (n,3,3), light (n,3,4));
     the same decoding as export_map.py load_map_bin"""
-    ti, fl, n, po, so, co = struct.unpack_from("<iII3I", b, rec)
-    n, nv = n & 0xFFFF, n >> 16
-    org = np.array(struct.unpack_from("<3f", b, rec + 48), np.float32)
-    step = struct.unpack_from("<f", b, rec + 60)[0]
-    po, co = po + base, co + base
-    if nv:
-        ix = np.frombuffer(b, np.uint8, n * 4, co + -(-4 * nv // 16) * 16 + 16).reshape(n, 4)[:, :3]
-        pv = np.frombuffer(b, np.int16, nv * 3, po).reshape(nv, 3)[ix]
-        cv = np.frombuffer(b, np.uint8, nv * 4, co).reshape(nv, 4)[ix]
-    else:
-        pv = np.frombuffer(b, np.int16, n * 9, po).reshape(n, 3, 3)
-        cv = np.frombuffer(b, np.uint8, n * 12, co).reshape(n, 3, 4)
-    return ti, fl, org + step * pv.astype(np.float32), cv
+    r = struct.unpack_from(mapstreams.REC_FMT, b, rec)
+    n = r[2] & 0xFFFF
+    P, _, C, I = mapstreams.decode_streams(memoryview(b)[base:], r, st=False)
+    if I is not None:
+        P, C = P[I], C[I]
+    org = np.array(r[12:15], np.float32)
+    return r[0], r[1], org + r[15] * P.reshape(n, 3, 3).astype(np.float32), C.reshape(n, 3, 4)
 
 
 def tex_means(mb):

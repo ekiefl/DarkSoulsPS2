@@ -96,5 +96,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check("lz slack" not in outs["0"], "world_budget prints no lz line without MAP_LZ4")
     check("lz slack 0 KB  lzidx 0 KB  disc" in outs["1"], "world_budget prints lz slack / lzidx / disc with MAP_LZ4=1"
           + ("" if "lz slack" in outs["1"] else "\n" + outs["1"]))
+# coarse under near: a cell with both levels at 10 m (within RES_NEAR_R) draws its near level, its coarse level stays
+# resident below it: soft tier (what the hard tier does not hold), not hard
+with tempfile.TemporaryDirectory() as tmp:
+    d = os.path.join(tmp, "m10_01_00_00_t")
+    os.makedirs(d)
+    json.dump(dict(cells=[[0, 0, 0, 10, -1, -1, 12, 1, 1, 100 * 1024, 200 * 1024, 0, 0]], sky=0, spots=[[0, 0, 0]]),
+              open(os.path.join(d, "map.bin.cells.json"), "w"))
+    subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "world_budget.py"), os.path.join(tmp, "wb.json"), d,
+                    "--room", str(room)], capture_output=True, text=True, env=dict(os.environ, MAP="default"))
+    res = json.load(open(os.path.join(tmp, "wb.json")))
+    check(res["hard"]["max"] == 100 and res["soft"]["max"] == 200,
+          f"coarse under near (both levels at 10 m): near 100 KB in hard, coarse 200 KB in soft (hard {res['hard']['max']}, soft {res['soft']['max']} KB)")
 print(f"test_residency: {len(FAILS)} failed")
 sys.exit(len(FAILS))

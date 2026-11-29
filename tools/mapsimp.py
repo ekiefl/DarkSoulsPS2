@@ -867,16 +867,33 @@ def ws_reach_shares(M, cells, r):
     return np.minimum(1.0, np.where(ta > 0, to / np.maximum(ta, 1.0), w["area"]) * w["part"] * mapcfg.WS_SHARE_K)
 
 
+def near_cell_keys(meshes, far):
+    """The CHUNK_GRID cells that get a near level: those of the triangle centroids of the simplified meshes (tris_in, the
+    near and coarse runs' source) outside the far cells, as simplify_meshes cuts its jobs."""
+    import numpy as np
+    keys = set()
+    for m in meshes:
+        if m["keep"] or not m.get("tris_in", m["tris"]):
+            continue
+        Pm = np.array(m["pos"], np.float64).reshape(-1, 3)[np.array(m["wpos"], np.int64)[np.array(m.get("tris_in", m["tris"]), np.int64)]]
+        cc = np.floor(mapchunks._py_sum3(Pm[:, 0], Pm[:, 1], Pm[:, 2]) / 3 / mapcfg.CHUNK_GRID).astype(np.int64)
+        keys.update(map(tuple, np.unique(cc, axis=0).tolist()))
+    return keys - set(far)
+
+
 def solve_budget(MX, h, jc, eps, eps_far, budget, samples, extents=None, info=None, drop=None):
     """World streaming v2: per-job thresholds so that at every sample point (navmesh) the bytes of the level's cells
     within [r_in, r) (r None: every cell) stay under nbytes. Each cell's threshold is eps x 1.5^k; while a point is over,
     the heaviest cell around it that can still be raised goes one step up. Jobs outside cells (no cell cut, far-only
-    cells) keep eps / eps_far. budget = (r_in, r, nbytes, name). Returns the per-job thresholds (float64) or None.
+    cells) keep eps / eps_far. budget = (r_in, r, nbytes, name, px_cap[, near_cells]); with near_cells (the cells that have a
+    near level) the coarse band counts as world_budget.py does: a cell's coarse level from the near level's cube-clipped
+    distance, and from 0 m when the cell has no near level. Returns the per-job thresholds (float64) or None.
     drop (WS_DROP, loose_pieces): a cell's loose pieces whose error is within its threshold are left out, and past the
     cap the steps raise that piece threshold alone (to WS_DROP_PX) before the seam allowance raises the collapse's;
     drop["cell_de"] gets each cell's piece threshold, drop["jcell"] each job's cell."""
     import numpy as np
-    r_in, r, nbytes, name, px_cap = budget
+    r_in, r, nbytes, name, px_cap, *rest = budget
+    near_cells = rest[0] if rest else None
     njobs = len(jc)
     cells = sorted({c for c in jc if isinstance(c, tuple)})
     if not cells or not len(samples):
@@ -929,7 +946,15 @@ def solve_budget(MX, h, jc, eps, eps_far, budget, samples, extents=None, info=No
                 lo[i], hi[i] = np.minimum(lo[i], e[0]), np.maximum(hi[i], e[1])
     P = np.asarray(samples, np.float64).reshape(-1, 3)
     d = np.sqrt((np.maximum(0, np.maximum(lo[None] - P[:, None], P[:, None] - hi[None])) ** 2).sum(2))
-    M = (d >= r_in) & (d < r) if r else np.ones(d.shape, bool)
+    if r and r_in and near_cells is not None:  # the coarse band as world_budget counts it: the near level by its cube
+        has_near = np.array([c in near_cells for c in cells], bool)
+        k0 = np.array(cells, np.float64) * mapcfg.CHUNK_GRID
+        nlo = np.maximum(lo, k0)
+        nhi = np.maximum(np.minimum(hi, k0 + mapcfg.CHUNK_GRID), nlo)
+        dn = np.sqrt((np.maximum(0, np.maximum(nlo[None] - P[:, None], P[:, None] - nhi[None])) ** 2).sum(2))
+        M = ((dn >= r_in) | ~has_near[None]) & (d < r)
+    else:
+        M = (d >= r_in) & (d < r) if r else np.ones(d.shape, bool)
     if callable(nbytes):  # (WS_SHARE_TRIS: the spot's budget from the block's share by its cells in reach)
         nbytes = nbytes(ws_reach_shares(M | (d < r), cells, r) if r else None)
     nb = np.broadcast_to(np.asarray(nbytes, np.float64), (len(P),))  # per spot (WS_UNION) or one for all

@@ -27,6 +27,10 @@
 #     layout rules on a synthetic block (tools/ci/fixtures/lz4items), tools/discalign.py check_pack reading CELI
 #   12 tools/ci/test_mslz.sh: ps2/proto/src/mslz.c (lzidx.bin reader, in-place frame decoder, its refusals) built 64-bit on
 #     the files tools/lz4items.py writes for the same synthetic block
+#   13 tools/ci/test_chunkstats.py: tools/chunkstats.py (CHUNK_STATS summary shares, --json, malformed-line exit) on
+#     synthetic lines
+#   14 tools/ci/test_grow.py: tools/mapchunks.py grow_batches (MAP_MESHLET=1) limits, coverage and corners per triangle
+#     against split_batch on synthetic meshes
 # Usage: tools/ci/offline.sh   Exit code = number of failed steps.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 PY=${PY:-python3}
@@ -102,5 +106,9 @@ echo "== LZ4 frames for streamed map items (tools/lz4items.py write mode on a sy
 "$PY" -I tools/ci/test_lz4items.py || fail "tools/ci/test_lz4items.py"
 echo "== streamed items' LZ4 reader and in-place decoder (ps2/proto/src/mslz.c, host build, synthetic block)"
 sh tools/ci/test_mslz.sh || fail "tools/ci/test_mslz.sh"
+echo "== CHUNK_STATS summary (tools/chunkstats.py on synthetic lines)"
+"$PY" -I tools/ci/test_chunkstats.py || fail "tools/ci/test_chunkstats.py"
+"$PY" -I tools/ci/test_grow.py || fail "tools/ci/test_grow.py"
+"$PY" -I tools/ci/test_narrow.py || fail "tools/ci/test_narrow.py"
 echo "offline: $FAILED failed"
 exit $FAILED

@@ -57,6 +57,8 @@ def lib():
                 L.mx_far_cells.restype = ll
                 L.mx_chunks_st_align.argtypes = [i]
                 L.mx_chunks_st_align.restype = None
+                L.mx_chunks_meshlet.argtypes = [i, i]
+                L.mx_chunks_meshlet.restype = None
                 L.mx_simp_new.argtypes = [i, vp, vp, vp, vp, vp, vp, vp, vp, i, d, ll, vp, ll, vp, ll, vp, vp, d, d, i, vp,
                                           d, d, d, d, d, d, d, d, d, d, d, d]
                 L.mx_simp_new.restype = vp
@@ -68,7 +70,7 @@ def lib():
                                 ("mx_pieces", [i] + [vp] * 8 + [d, d, d] + [vp] * 5, ll),
                                 ("mx_chunks_new", [i] + [vp] * 18 + [i, d, vp, d, d, i, i, d, ll, ll], vp),
                                 ("mx_chunks_count", [vp, vp], i), ("mx_chunks_fetch", [vp] + [vp] * 10, None),
-                                ("mx_chunks_free", [vp], None),
+                                ("mx_chunks_free", [vp], None), ("mx_chunks_corners", [vp, vp], None),
                                 ("mx_first_rows", [ll, i, vp, vp, vp], ll), ("mx_any_within", [ll, vp, ll, vp, d], i),
                                 ("mx_probe_new", [ll, vp, vp, d, ll], vp), ("mx_probe_query", [vp, ll, vp, vp], None),
                                 ("mx_probe_free", [vp], None), ("mx_pow_many", [ll, vp, d, i, vp], None),

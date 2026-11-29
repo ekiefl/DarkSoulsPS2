@@ -44,6 +44,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mapcfg  # noqa: E402
 import mapchunks  # noqa: E402
+import mapstreams  # noqa: E402
 import mapview  # noqa: E402
 import residency  # noqa: E402
 import texmap  # noqa: E402
@@ -74,17 +75,24 @@ def _src(path, name):
 HZN_R = _src(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../ps2/proto/src/map_i.h"), "HZN_R") or 40.0
 
 
-def chunks(b, off, n, base=0, st=True):
+def chunks(b, off, n, base=0, st=True, coded=True):
     """n chunk records (64 B, map.c Chunk) at off of b, stream offsets relative to base -> per chunk (pos (t,3,3),
-    st (t,3,2), rgba (t,3,4), texture, flags, box (6)); st False: no st stream (horizon)"""
+    st (t,3,2), rgba (t,3,4), texture, flags, box (6)); st False: no st stream (horizon); coded False: wide streams
+    without VIF code words (pano.bin)"""
     out = []
+    mv = memoryview(b)[base:]
     for i in range(n):
         ti, fl, nw, po, so, co = struct.unpack_from("<iII3I", b, off + 64 * i)
         t, nv = nw & 0xFFFF, nw >> 16
         box = np.array(struct.unpack_from("<6f", b, off + 64 * i + 24))
         org, step = np.array(struct.unpack_from("<3f", b, off + 64 * i + 48)), struct.unpack_from("<f", b, off + 64 * i + 60)[0]
         po, so, co = po + base, so + base, co + base
-        if nv:
+        if coded:
+            P, S, Cc, I = mapstreams.decode_streams(mv, struct.unpack_from(mapstreams.REC_FMT, b, off + 64 * i), st)
+            if I is not None:
+                P, S, Cc = P[I], S[I], Cc[I]
+            pv, sv, cv = P.reshape(t, 3, 3), S.reshape(t, 3, 2), Cc.reshape(t, 3, 4)
+        elif nv:
             ix = np.frombuffer(b, np.uint8, t * 4, co + -(-4 * nv // 16) * 16 + 16).reshape(t, 4)[:, :3]
             pv = np.frombuffer(b, np.int16, nv * 3, po).reshape(nv, 3)[ix]
             sv = np.frombuffer(b, np.uint16, nv * 2, so).reshape(nv, 2)[ix] if st else np.zeros((t, 3, 2), np.uint16)
@@ -198,7 +206,7 @@ class Block:
         pb = open(ppath, "rb").read() if os.path.exists(ppath) else b""
         if pb[:4] == b"PANO" and struct.unpack_from("<I", pb, 4)[0]:
             n, table, nt, otex = struct.unpack_from("<4I", pb, 4)
-            self.pano = chunks(pb, table, n, 0)
+            self.pano = chunks(pb, table, n, 0, coded=False)
             self.pano_tex = texmap.load(pb, nt, otex)
             self.pano_sets = {i for i in range(256) if table >= 64 and pb[32 + (i >> 3)] >> (i & 7) & 1}
 
