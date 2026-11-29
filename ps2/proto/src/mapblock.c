@@ -700,16 +700,19 @@ void map_block_dg(int k, void *pack)
  * aligned, chunk after chunk in table order, each after a VIF code qword: VU1_PKT): [*lo, return) in mapres.bin.
  * The stream formats are in the code qwords (vu1.h chunk_fmt), which are not loaded yet here: the end is the wide
  * layout's (the largest a chunk can take), cut to where the next chunk's pos code qword starts (exact when the
- * chunk's streams are narrow, tools/mapchunks.py MAP_NARROW / MAP_COL5) */
-static unsigned chunk_range(const Chunk *chunks, unsigned n, unsigned a, unsigned b, unsigned *lo)
+ * chunk's streams are narrow, tools/mapchunks.py MAP_NARROW / MAP_COL5); the last chunk's is cut to `end`, where the
+ * streams area ends (the chunk table's offset: mapres.bin is map.bin up to it, tools/mapsplit.py). tools/lz4items.py
+ * chunk_range is the same, keep them in step */
+static unsigned chunk_range(const Chunk *chunks, unsigned n, unsigned end, unsigned a, unsigned b, unsigned *lo)
 {
     unsigned l = ~0u, h = 0;
     for (unsigned j = a; j < b; j++) {
         const Chunk *c = &chunks[j];
         unsigned e = c->nv ? (CHUNK_IDX(c) + c->tris * 4u + 15) & ~15u  /* the triangle stream is the last */
                            : (c->col + c->tris * 12 + 15) & ~15u;  /* colour u8x4 per corner, the last stream */
-        if (j + 1 < n && chunks[j + 1].pos - 16 > c->col && chunks[j + 1].pos - 16 < e)
-            e = chunks[j + 1].pos - 16;
+        unsigned cut = j + 1 < n ? chunks[j + 1].pos - 16 : end;
+        if (cut > c->col && cut < e)
+            e = cut;
         l = c->pos - 16 < l ? c->pos - 16 : l;  /* from pos's code qword (VU1_PKT sends from there) */
         h = e > h ? e : h;
     }
@@ -754,12 +757,12 @@ static void res_open(int k, const void *pack)
         if (i < nctab)
             last = e > last ? e : last;
         for (unsigned j = a; j < e;) {  /* whole chunks [j, g) up to RES_ITEM bytes (at least one) */
-            unsigned lo, hi = chunk_range(chunks, hdr->chunks, j, j + 1, &lo), g = j + 1, l2, h2;
+            unsigned lo, hi = chunk_range(chunks, hdr->chunks, hdr->chunk_off, j, j + 1, &lo), g = j + 1, l2, h2;
             /* coarse chunks in items of their own (MS_RES_COARSE: they go while the cell's near level is in), and
              * foliage too (MS_RES_GRASS: only near the player) */
             unsigned coarse = chunks[j].flags & (CHUNK_COARSE | CHUNK_GRASS);
             while (g < e && (chunks[g].flags & (CHUNK_COARSE | CHUNK_GRASS)) == coarse &&
-                   (h2 = chunk_range(chunks, hdr->chunks, g, g + 1, &l2)) - lo <= RES_ITEM && l2 >= lo)
+                   (h2 = chunk_range(chunks, hdr->chunks, hdr->chunk_off, g, g + 1, &l2)) - lo <= RES_ITEM && l2 >= lo)
                 hi = h2 > hi ? h2 : hi, g++;
             unsigned far = 0, cov = i < nctab && mi->hz_cell && (mi->hz_cell[i].flags & 1);
             for (unsigned c = j; c < g; c++)

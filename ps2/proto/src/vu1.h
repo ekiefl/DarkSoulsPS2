@@ -113,8 +113,9 @@ void vu1_map_resume(void);
 /* VU1_COLCP: the colour stream is copied into the chain (the caller's buffer may be reused at once: map.c's player
  * light pass computes each batch's colours into one scratch array); clears VU1_PKT */
 #define VU1_COLCP 64
-/* VU1_WIDE: pos / col have no VIF code qword in front (tools/pano.py far.bin): read as V3-16 / V4-8, not through
- * chunk_fmt (every map.bin / hzn.bin chunk stream carries its code qword, tools/mapchunks.py chunk_streams) */
+/* VU1_WIDE: the streams are read as the wide formats (V3-16 / V4-8) without looking at the word in front of them, not
+ * through chunk_fmt. The streams of tools/pano.py's far.bin have no code qword there; map.bin / hzn.bin chunk streams
+ * do carry one (tools/mapchunks.py chunk_streams) and are only not asked for their format */
 #define VU1_WIDE 128
 /* VU1_FMT: the stream formats are in the mode bits (VU1_P8 positions V3-8, VU1_C5 colour V4-5, VU1_I3 triangles V3-8;
  * none set: the wide formats), not read from the code qwords: those words sit in chunk data the EE never otherwise

@@ -7,6 +7,8 @@
   2 MAP_NARROW: indexed chunks carry V3-8 unsigned triangles (u8 x3), chunks whose positions all fit -127..127 V3-8
     signed positions (the same values), others stay V3-16
   3 MAP_COL5: V4-5 colour (min(31, (c + 4) >> 3), alpha bit 1) only on chunks without CHUNK_BLEND / CHUNK_ADD
+  5 lz4items.chunk_range (port of mapblock.c chunk_range) on a laid-out resident block of narrow and wide chunks:
+    each chunk's end = the exact end of its packet, the last one's too (cut to the chunk table's offset)
   4 CELLS_NARROW: set when only a near-level chunk is narrow, clear for a second block of the same process that has
     none, the rest of word 1 unchanged
 Exit code = number of failed checks."""
@@ -182,12 +184,38 @@ def test_cells(rng):
     check(w1(t1) & ~mapcells.CELLS_NARROW == w1(t2), "CELLS_NARROW: the rest of cell table word 1 unchanged")
 
 
+def test_chunk_range(rng):
+    """export_map.py's layout: align 16, packet, chunk after chunk, the chunk table (offset `end`) right after the last"""
+    import lz4items
+    for flags, name in ((True, "MAP_NARROW"), (False, "wide")):
+        set_flags(flags, flags)
+        mapchunks.reset_narrow()
+        blob, rows, exact = bytearray(), [], []
+        for ntri, pmax, shared in ((12, 30000, 0), (20, 100, 0), (30, 100, 7), (15, 30000, 5), (18, 90, 4), (9, 90, 3)):
+            blob += b"\0" * (-(len(blob) + lz4items.HDR) % 16)
+            pk, offs, nw = mapchunks.chunk_packet(0, 0, ntri, *chunk(rng, ntri, pmax, shared))
+            base = len(blob) + lz4items.HDR
+            rows.append((0, 0, nw & 0xFFFF, nw >> 16, *(base + o for o in offs)))
+            blob += pk
+            exact.append(base + len(pk))
+        end = len(blob) + lz4items.HDR
+        ok = all(lz4items.chunk_range(rows, end, j, j + 1)[1] >= exact[j] for j in range(len(rows)))
+        if flags:  # narrow: exact, the last chunk's too (it overshoots without the cut to `end`)
+            got = [lz4items.chunk_range(rows, end, j, j + 1)[1] for j in range(len(rows))]
+            check(got == exact and exact[-1] == end, f"chunk_range {name}: every chunk's end is its packet's end ({got == exact})")
+            wide = lz4items.chunk_range(rows, 1 << 30, len(rows) - 1, len(rows))[1]
+            check(wide > end, "chunk_range narrow: without the cut the last chunk would run past the streams area")
+        else:
+            check(ok, f"chunk_range {name}: no chunk's end before its packet's end")
+
+
 def main():
     rng = np.random.default_rng(7)
     test_identity(rng)
     test_narrow(rng)
     test_col5(rng)
     test_cells(rng)
+    test_chunk_range(rng)
     set_flags(False, False)
     print(f"test_narrow: {len(FAILS)} failed")
     return len(FAILS)
