@@ -582,11 +582,7 @@ void snd_frame(const SndFrame *f)
 {
     unsigned int kon[2] = {0, 0}, koff[2] = {0, 0};
     unsigned int n = f->ncmds < SND_CMD_MAX ? f->ncmds : SND_CMD_MAX;
-    for (unsigned int i = 0; i < n; i++) {
-        const SndCmd *c = &f->cmd[i];
-        if (c->op == SNDC_KEYOFF && c->voice < SND_VOICES)
-            koff[vcore(c->voice)] |= 1u << (c->voice % 24);
-    }
+    /* key bits in command order: the last KEYON / KEYOFF for a voice in this frame wins */
     sd_lock();
     for (unsigned int i = 0; i < n; i++) {
         const SndCmd *c = &f->cmd[i];
@@ -603,6 +599,12 @@ void snd_frame(const SndFrame *f)
             sceSdSetAddr(r | SD_VADDR_SSA, c->addr);
             kon[vcore(c->voice)] |= 1u << (c->voice % 24);
             koff[vcore(c->voice)] &= ~(1u << (c->voice % 24));
+            break;
+        case SNDC_KEYOFF:
+            if (c->voice < SND_VOICES) {
+                koff[vcore(c->voice)] |= 1u << (c->voice % 24);
+                kon[vcore(c->voice)] &= ~(1u << (c->voice % 24));
+            }
             break;
         case SNDC_VOL:
             if (c->voice < SND_VOICES) {
