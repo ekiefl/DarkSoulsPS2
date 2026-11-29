@@ -151,11 +151,18 @@ static void mc_icon(void)
     static int done;
     if (done)
         return;
+    /* done only when both files are there and icon.ico is whole: a write that failed in an earlier boot is redone */
     int fd = fioOpen(MC_DIR "/icon.sys", FIO_O_RDONLY);
     if (fd >= 0) {
         fioClose(fd);
-        done = 1;
-        return;
+        int fi = fioOpen(MC_DIR "/icon.ico", FIO_O_RDONLY);
+        int sz = fi >= 0 ? fioLseek(fi, 0, SEEK_END) : -1;
+        if (fi >= 0)
+            fioClose(fi);
+        if (sz == 20 + 6 * 24 + 20 + 16 + 8 + ICON_TEX * ICON_TEX * 2) {  /* icon_ico() size */
+            done = 1;
+            return;
+        }
     }
     pack_async_wait();
     int ok = write_file(MC_DIR "/icon.sys", buf, icon_sys());
@@ -361,8 +368,8 @@ static void w_step(int r)
 {
     unsigned ms;
     switch (w_state) {
-    case W_MKDIR:  /* 0, or -4 when it exists */
-        mc_dir_ok = 1;
+    case W_MKDIR:  /* 0, or -4 when it exists; any other error is tried again next save */
+        mc_dir_ok = r >= 0 || r == -4;
         w_open(F_SAVE, w_n);
         return;
     case W_OPEN:
@@ -406,8 +413,10 @@ static void w_step(int r)
         seen_flags = w_flags, seen_prog = w_prog, w_result = 0;
         printf("save: wrote mc0:%s %d B (seq %u, %d flag pages) in %u ms over %u frames\n", w_path, w_n,
                (unsigned)seq, flags_pages_used(), ms, w_frames);
-        if (mc_icon_ok) {
+        if (mc_icon_ok > 0) {
             w_state = W_IDLE;
+        } else if (mc_icon_ok < 0) {  /* an icon write failed this boot: icon.sys alone proves nothing, write both */
+            w_open(F_ICON_SYS, icon_sys());
         } else {
             mcOpen(0, 0, "/DSRPS2/icon.sys", FIO_O_RDONLY);
             w_state = W_PROBE;
@@ -416,6 +425,7 @@ static void w_step(int r)
     }
     if (w_wrote != w_n) {
         printf("save: icon write FAILED mc0:%s (%d of %d B)\n", w_path, w_wrote, w_n);  /* tried again next save */
+        mc_icon_ok = -1;
         w_state = W_IDLE;
     } else if (w_file == F_ICON_SYS) {
         w_open(F_ICON_ICO, icon_ico());
