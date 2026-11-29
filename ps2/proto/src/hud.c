@@ -340,7 +340,7 @@ enum { SL_R, SL_L, SL_I, SL_N };
 static struct { GSTEXTURE t; int want, have, ok; } slot[SL_N];
 static u8 slot_stage[1024 + 64 * 48] __attribute__((aligned(64)));
 static u8 slot_pix[64 * 48] __attribute__((aligned(64)));
-static int slot_reading = -1;
+static int slot_reading = -1, slot_read_want;  /* slot being read and the icon id its read was started for */
 
 static void slots_init(void)
 {
@@ -369,7 +369,7 @@ static void slots_step(void)
             FlushCache(0);
             drb_tex_send(slot_pix, 64, px, slot[i].t.Vram, GS_PSM_T8, 1);
             drb_tex_send(slot_stage, 16, 16, slot[i].t.VramClut, GS_PSM_CT32, 1);
-            slot[i].have = slot[i].want;
+            slot[i].have = slot_read_want;  /* want may have moved on during the read: the loop below reloads */
             printf("hud: slot %d icon %d up\n", i, slot[i].have);
         } else {
             slot[i].have = -2;  /* failed: keep the kit icon */
@@ -384,7 +384,7 @@ static void slots_step(void)
             continue;
         }
         if (item_icon_read(k, slot_stage))
-            slot_reading = i;
+            slot_reading = i, slot_read_want = slot[i].want;
         break;  /* the shared read slot is busy: next frame */
     }
 }
