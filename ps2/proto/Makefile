@@ -493,6 +493,7 @@ sym: $(SYM_ELF)
 # make iso: bootable disc image <elf>.iso (SYSTEM.CNF, the ELF as DSRP_000.01, every pack in data/ under DATA\, see
 # tools/ps2-iso.sh); booted from it, pack.c reads cdrom0:. ISO_SYMS=1 keeps the .symtab on the disc (PCSX2 debugger).
 # It packages the packs already in data/ (run make first; iso itself never re-runs the exporters).
+# ISO_PAD_MB=N puts N MB of empty sectors before the files (data at the outer edge: faster CAV reads, tools/iso9660.py).
 ISO = $(EE_BIN:.elf=.iso)
 iso: $(SYM_ELF)
 	NOSTRIP=$(ISO_SYMS) DISC_ALIGN=$(DISC_ALIGN) ../../tools/ps2-iso.sh $(SYM_ELF) $(D) $(ISO)

@@ -209,6 +209,7 @@ INDEXED	env	1	flag	world	0	#124	mapcfg.py mapchunks.py	-
 ISO_LAYER0_MB	env	unset	opt	io	-	#144	iso9660.py	-
 ISO_LAYERS	env	unset	opt	io	-	#144	iso9660.py	-
 ISO_MEDIA	env	dvd	tune	io	-	#144	iso9660.py	-
+ISO_PAD_MB	env	unset	opt	io	-	new	iso9660.py	MB of empty sectors before the files: the data at the outer edge of a DVD, where a CAV drive reads up to 2.5x faster; single layer
 KEEP_D	env	0.5	tune	world	-	init	mapcfg.py	-
 KEEP_MODELS	env	o0200	tune	world	-	init	mapcfg.py	-
 KEEP_R	env	2.0	tune	world	-	init	mapcfg.py	-

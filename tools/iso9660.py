@@ -12,6 +12,11 @@ A dual-layer image: layer 0 ends where its volume descriptor says (a whole block
 its first 32 sectors (at 0 and 16), then its files; files of both layers are in the one directory tree, by absolute LSN.
 No Rock Ridge, no Joliet (tools/ps2-iso.sh says why). Pack names follow pack.c pack_path(): '_' dropped, upper case,
 the last 8 characters ("data/m10_01_00_00/c1000.pak" -> DATA/10010000/C1000.PAK).
+ISO_PAD_MB=N: N MB of empty sectors between the directories and the first file, so the data sits towards the disc's
+outer edge. The drive reads at constant angular velocity (4x CAV), so a sector's transfer speed grows with its radius:
+PCSX2 models it as 0.4 + 0.6 x LSN / 2298496 of 4x (CDVD.cpp cdvdBlockReadTime), 1.6-1.9x for a 645 MB image,
+3.6-4x behind 3800 MB of padding. The gaps are seeks, not written bytes, so the image stays small on a sparse file
+system. Single-layer images only (the layer plan runs without the pad); over a DVD-5 the build fails.
 """
 import os, struct, sys, time
 
@@ -116,19 +121,21 @@ class _Dir:
 
 ECC = 16                   # sectors per ECC block: the drive's smallest read (32 KB)
 LAYER_SECTORS = 2084960    # ASSUMED: one DVD-9 layer, ~4.27 GB (the DVD-9 spec's 8.54 GB / 2, less a margin)
+DVD5_SECTORS = 2298496     # single-layer DVD (PCSX2 cdvdBlockReadTime uses the same count for its CAV speed curve)
 LAYER1_RESERVED = 32       # layer 1 starts with sectors nothing reads (Sony): its volume descriptor copies go there
 WINDOW = {"cd": 4371, "dvd": 14764, "dvd9": 13360}  # fast seek window, +/- sectors (budget doc, Sony's figures)
 LAYOUT_NAME = "DSRLAYER.BIN"
 
 
-def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, copies=(), align=ECC):
+def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, copies=(), align=ECC, lead=0):
     """entries: [(iso path like "DATA/C0000.PAK", source path or bytes, layer)] in sector order -> out.iso.
     media "dvd": the root directory takes 32 sectors, which is what makes PCSX2 run the image as a DVD (it compares
     the halves of the root's both-endian size, CDVDcommon FindDiskType); "cd": one. dual: layer 1 starts at the first entry with layer 1
     (on a whole block; the layer-0 volume descriptor says layer 0 ends there and a copy of it opens layer 1, in its
     reserved sectors: how PCSX2 finds the break, CDVDisoReader FindLayer1Start); else one layer. copies: [(iso path
     of a layer-0 file, its layer-1 copy's iso path)]: the copy is not in a directory, only in DSRLAYER.BIN. Every file
-    starts on an ECC block (align sectors). Returns (image bytes, {iso path: (lba, size)})."""
+    starts on an ECC block (align sectors). lead: empty sectors before the first file (ISO_PAD_MB; single layer, the
+    image within a DVD-5). Returns (image bytes, {iso path: (lba, size)})."""
     t = time.time() if t is None else t
     root = _Dir(b"\0", None)
     files = []  # [dir, name, source, size, lba, layer, listed]
@@ -187,6 +194,11 @@ def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, cop
         d.lba = lba
         lba += d.secs
     up = lambda n: -(-n // align) * align  # noqa: E731
+    if lead < 0:
+        raise ValueError(f"ISO_PAD_MB: negative ({lead} sectors)")
+    if lead and dual:
+        raise ValueError("ISO_PAD_MB: single-layer images only (the layer plan runs without the pad)")
+    lba += lead
     l1 = None
     for f in files:
         if dual and f[5] == 1 and l1 is None:  # the break: layer 0 to whole blocks, then layer 1's reserved start
@@ -196,6 +208,8 @@ def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, cop
         f[4] = lba
         lba += (f[3] + SECTOR - 1) // SECTOR
     total = up(lba)
+    if lead and total > DVD5_SECTORS:  # before anything is written: no oversize image left behind
+        raise ValueError(f"{total} sectors: more than a DVD-5 holds ({DVD5_SECTORS}); lower ISO_PAD_MB")
     layer0 = l1 if l1 is not None else total
 
     def ptable(big):
@@ -238,6 +252,9 @@ def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, cop
     for (path, _, _), f in zip(entries, files):
         where[path] = (f[4], f[3])
     with open(out, "wb") as o:
+        def gap(n):  # n empty sectors: seeked over, not written (read as zero; a hole on a sparse file system)
+            assert n >= 0, n
+            o.seek(n * SECTOR, 1)
         o.write(bytes(16 * SECTOR))
         o.write(pvd(layer0))
         o.write((b"\xffCD001\1").ljust(SECTOR, b"\0"))
@@ -249,13 +266,13 @@ def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, cop
         pos = pt + 2 + sum(d.secs for d in dirs)
         for f in files:
             if l1 is not None and pos <= l1 <= f[4]:  # layer 1 opens with copies of the volume descriptor: at its first
-                o.write(bytes((l1 - pos) * SECTOR))  # sector (PCSX2 looks there) and 16 sectors in (cdvdman's layer search)
+                gap(l1 - pos)  # sector (PCSX2 looks there) and 16 sectors in (cdvdman's layer search)
                 for _ in range(2):
                     o.write(pvd(total - l1))
                     o.write((b"\xffCD001\1").ljust(SECTOR, b"\0"))
                     o.write(bytes(14 * SECTOR))
                 pos = l1 + 32
-            o.write(bytes((f[4] - pos) * SECTOR))
+            gap(f[4] - pos)
             src, size = f[2], f[3]
             if isinstance(src, (bytes, bytearray)):
                 o.write(src)
@@ -268,7 +285,8 @@ def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, cop
                         o.write(b)
             o.write(bytes(-size % SECTOR))
             pos = f[4] + (size + SECTOR - 1) // SECTOR
-        o.write(bytes((total - pos) * SECTOR))
+        gap(total - pos)
+        o.truncate()
     return total * SECTOR, where, l1
 
 
@@ -389,10 +407,12 @@ def iso_path(rel):
 def build(elf, data, out, boot_id="DSRP_000.01", media=None, layers=None, layer0_mb=None, log=print):
     """the disc tools/ps2-iso.sh makes from an ELF and a data/ dir; returns the image size.
     media "dvd" (default; env ISO_MEDIA) or "cd" (PCSX2 runs it as a CD: the old test images); layers None / 1 / 2
-    (env ISO_LAYERS); layer0_mb: a layer-0 cap that forces the break (env ISO_LAYER0_MB, tests)."""
+    (env ISO_LAYERS); layer0_mb: a layer-0 cap that forces the break (env ISO_LAYER0_MB, tests); env ISO_PAD_MB: MB of
+    empty sectors before the files (single layer; the module doc)."""
     media = media or os.environ.get("ISO_MEDIA", "dvd")
     layers = layers or (int(os.environ["ISO_LAYERS"]) if os.environ.get("ISO_LAYERS") else None)
     layer0_mb = layer0_mb or (float(os.environ["ISO_LAYER0_MB"]) if os.environ.get("ISO_LAYER0_MB") else None)
+    lead = int(float(os.environ.get("ISO_PAD_MB", "0")) * 512)  # sectors before the first file (write_iso checks it)
     if layer0_mb:
         layers = 2
     order, copies, dual, rep = plan(data, layers, int(layer0_mb * 512) if layer0_mb else None)
@@ -406,7 +426,11 @@ def build(elf, data, out, boot_id="DSRP_000.01", media=None, layers=None, layer0
         ip = iso_path(p) + ("@1" if p in seen else "")
         seen.add(p)
         entries.append((ip, os.path.join(data, p), layer))
-    size, where, l1 = write_iso(entries, out, media=media, dual=dual, copies=copy_paths)
+    size, where, l1 = write_iso(entries, out, media=media, dual=dual, copies=copy_paths, lead=lead)
+    if lead:
+        first = where["SYSTEM.CNF"][0]  # the first file
+        log(f"pad: {lead >> 9} MB before the files: data from LSN {first}, CAV speed factor "
+            f"{0.4 + 0.6 * first / DVD5_SECTORS:.2f}-{0.4 + 0.6 * (size // SECTOR) / DVD5_SECTORS:.2f} of 4x")
     first1 = next((e[0] for e in entries if e[2] == 1), None)
     brk = l1 if dual else where[first1][0] if first1 else 0
     pairs = [(where[a][0], where[b][0]) for a, b in copy_paths]
