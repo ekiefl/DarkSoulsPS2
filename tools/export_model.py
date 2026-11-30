@@ -75,8 +75,8 @@ TEX_MAX = 256
 # (TAE file prefix, anim id, archive): the same anims as export_player.py's ANIMS, plus idle first (the item anims
 # are appended here but sit after BACKSTAB there; lookups go by anim id, so the order does not matter)
 # Item use by goodsUseAnim (group 1 states 1-23: Estus 7585-7588, the other goods' anims, 7510 = nothing to use)
-ITEM_ANIMS = (7585, 7586, 7587, 7588, 7510, 7500, 7501, 7502, 7530, 7540, 7550, 7560, 7561, 7562, 7570, 7571, 7580,
-              6212, 6412)
+ITEM_ANIMS = (7585, 7586, 7587, 7588, 7510, 7500, 7501, 7502, 7503, 7530, 7540, 7550, 7560, 7561, 7562, 7570, 7571,
+              7580, 6212, 6412)
 ANIMS = [("a00", 0, "c0000_a00_lo"), ("a00", 200, "c0000_a00_lo"), ("a00", 500, "c0000_a00_lo"),
          ("a00", 510, "c0000_a00_lo"), ("a00", 700, "c0000_a00_lo"), ("a23", 3000, "c0000_a2x"),
          ("a23", 3001, "c0000_a2x"), ("a23", 3002, "c0000_a2x"), ("a00", 680, "c0000_a00_lo"),
@@ -107,7 +107,6 @@ ANIMS = [("a00", 0, "c0000_a00_lo"), ("a00", 200, "c0000_a00_lo"), ("a00", 500, 
          ("a00", 7410, "c0000_a00_md")] + [
          # bonfire (export_player.py): stored compact (COMPACT) - 11 anims, 37 s; full 30 fps poses would be ~1.1 MB
          ("a00", aid, "c0000_a00_md") for aid in (7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722)] + [
-         ("a00", 7503, "c0000_a00_md")] + [  # item pickup (export_player.py PICKUP), compact
          # item use by goodsUseAnim (export_player.py ESTUS_* / ITEM_*), compact
          ("a00", aid, "c0000_a00_md") for aid in ITEM_ANIMS]
 # Anims written in the compact layout (export_chr.append_compact_anims: 15 fps, only the bones that move; model.c reads

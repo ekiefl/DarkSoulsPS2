@@ -1573,8 +1573,7 @@ static void use_action(void)
             s->tr_state[i] |= 2;
             act_used = 1;
             printf("EVT treasure at %.1f %.1f %.1f picked up\n", t[i].pos[0], t[i].pos[1], t[i].pos[2]);
-            if (!t[i].in_chest)  /* a chest's ObjAct already played the open anim (ASSUMED no pickup anim) */
-                pickup_anim(pl);
+            /* no player anim: DSR plays none on a pickup (a chest's ObjAct plays its open anim) */
             for (int j = 0; j < 5; j++)
                 if (t[i].lot[j] > 0)
                     award_lot(t[i].lot[j]);

@@ -1,4 +1,4 @@
-/* World items: treasure shines, enemy drops, the pickup anim and the item get dialog (see pickup.h) */
+/* World items: treasure shines, enemy drops and the item get dialog (see pickup.h) */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +11,6 @@
 #include "hud.h"
 #include "items.h"
 #include "menu.h"
-#include "model.h"
 #include "pickup.h"
 #include "progress.h"
 
@@ -94,24 +93,9 @@ int pickup_action(Player *p)
         return 0;
     printf("pickup: drop at %.1f %.1f %.1f picked up\n", drops[best].pos[0], drops[best].pos[1], drops[best].pos[2]);
     event_lot_give(drops[best].it, drops[best].n);  /* flags set now: a one-off drop does not come again */
-    drop_remove(best);
-    pickup_anim(p);
+    drop_remove(best);  /* no pickup anim: DSR plays none (the item get dialog opens, the player keeps moving) */
     pickup_stats.taken++;
     return 1;
-}
-
-/* ---- pickup anim ---- */
-/* The pickup anim is not traced in the exe (TECH_DEBT item-2). 8000 (ObjActParam row 0, the generic ObjAct) is a lever
- * pull (Ame's playtest 2026-11-17). a00 7503, an event-layer anim of the player ESD (c1_3(3, 7503, ...)), is the one
- * c0000 anim that starts standing, crouches and reaches the right hand to the floor (R_Hand 0.18 m above the feet, the
- * left at 0.41, pelvis 0.49 at its lowest; 2.5 s): ASSUMED the item pickup */
-#define PICKUP_ANIM 7503
-void pickup_anim(Player *p)
-{
-    if (p && !player_event_anim_playing(p) && player_event_anim(p, PICKUP_ANIM) <= 0)
-        printf("pickup: anim %d not in this build\n", PICKUP_ANIM);
-    else if (p && model_anim(PICKUP_ANIM) < 0)  /* in player.gd but not loaded (model.c MAX_ANIMS): bind pose */
-        printf("pickup: anim %d has no model clip (model.c drops anims past MAX_ANIMS)\n", PICKUP_ANIM);
 }
 
 /* ---- item get dialog (menu.drb F25: rows F25_item0 at the bottom, then up; each row's F25_text_line_02 holds

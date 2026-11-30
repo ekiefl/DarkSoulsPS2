@@ -185,7 +185,7 @@ memory card or `host:`.
 
 **World objects** (`objects.c`, `physics.c`, `pickup.c`, `bonfire.c`). Breakables with pre-fractured pieces simulated
 by a small rigid-body solver until they settle. Animated objects (doors, levers, gates, chests) playing their Havok
-animations with their boxes pushing the player. Treasure shines, the pickup animation and DSR's item-get dialog,
+animations with their boxes pushing the player. Treasure shines and DSR's item-get dialog (no pickup animation, as DSR),
 enemy drops from `ItemLotParam`. Bonfires: lighting, resting (HP, Estus and enemy reset), the rest menu, the death
 loop and bloodstains.
 

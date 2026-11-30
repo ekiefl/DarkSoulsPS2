@@ -95,13 +95,13 @@ ANIMS = [
     # ConsumeCurrentGoods is the moment the item takes effect. Estus (goodsUseAnim 10, empty flask 254): state 16 7585
     # (raise), 18 7586 (drink, TAE 65 at 0.27 s; Square again in its Item Key Input window drinks again), 19 7587
     # (lower), empty flask state 17 7588. Other goodsUseAnim values: 0 -> 7500, 1 -> 7530, 2 -> 7540, 3 -> 7550,
-    # 4 -> 7560 / 7561 (loop) / 7562, 5 -> 7502, 6 -> 7570, 7 -> 7580, 8 -> 7503 (PICKUP), 9 -> 7501, 11 -> 6212 /
+    # 4 -> 7560 / 7561 (loop) / 7562, 5 -> 7502, 6 -> 7570, 7 -> 7580, 8 -> 7503, 9 -> 7501, 11 -> 6212 /
     # 6412, 13 -> 7571 / 7570, 15 -> 7571, no usable item -> 7510. (12 -> 6312 / 6512 and 14 -> 7581 / 7582 are not in
     # DSR's c0000 anim archives.) a00 62xx-65xx (groups 1 states 133-181: f227 = MagicParam refType) are spell casts.
     ("ESTUS_RAISE", "a00", 7585, False), ("ESTUS_DRINK", "a00", 7586, False), ("ESTUS_LOWER", "a00", 7587, False),
     ("ESTUS_EMPTY", "a00", 7588, False), ("ITEM_NONE", "a00", 7510, False),
     ("ITEM_7500", "a00", 7500, False), ("ITEM_7501", "a00", 7501, False), ("ITEM_7502", "a00", 7502, False),
-    ("ITEM_7530", "a00", 7530, False), ("ITEM_7540", "a00", 7540, False), ("ITEM_7550", "a00", 7550, False),
+    ("ITEM_7503", "a00", 7503, False), ("ITEM_7530", "a00", 7530, False), ("ITEM_7540", "a00", 7540, False), ("ITEM_7550", "a00", 7550, False),
     ("ITEM_7560", "a00", 7560, False), ("ITEM_7561", "a00", 7561, True), ("ITEM_7562", "a00", 7562, False),
     ("ITEM_7570", "a00", 7570, False), ("ITEM_7571", "a00", 7571, False), ("ITEM_7580", "a00", 7580, False),
     ("ITEM_6212", "a00", 6212, False), ("ITEM_6412", "a00", 6412, False),
@@ -143,10 +143,9 @@ ANIMS = [
     ("BONFIRE_SIT_2", "a00", 7720, False),
     ("BONFIRE_LOOP_2", "a00", 7721, True),
     ("BONFIRE_STAND_2", "a00", 7722, False),
-    # Item pickup (src/pickup.c PICKUP_ANIM: treasures, enemy drops): a00 7503, the crouch with the right hand to the
-    # floor (ASSUMED, TECH_DEBT item-2; 8000, ObjActParam row 0, is a lever pull)
-    ("PICKUP", "a00", 7503, False),
 ]
+# Item pickups play no player anim: DSR has none (the item get dialog opens, the player keeps moving). a00 7503, played
+# as the pickup until 2026-11-30, is the Orange Guidance Soapstone's use anim (goodsUseAnim 8: ITEM_7503 above).
 # Played by the event Lua, which goes on at OnChrAnimEnd: the Havok clip's end, not the TAE's last event (their sound
 # events run past it, e.g. 7700: clip 66 frames = 2.17 s, TAE to 5.2 s)
 CLIP_LENGTH = {7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
