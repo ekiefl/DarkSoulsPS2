@@ -79,10 +79,10 @@ def chunk_streams(ntri, pos, st, col, nv=0, idx=None, opaque=False):
 # other indexed PS2 renderers. Undead Burg west: 1.61 distinct corners per triangle, 45 -> ~28 bytes per triangle.
 # INDEXED=0: lists as before (A/B)
 INDEXED = os.environ.get("INDEXED", "1") == "1"
-# MAP_NARROW (default 1) / MAP_COL5 (default 0): the narrow stream forms of chunk_streams (both 0 = the wide streams,
+# MAP_NARROW (default 1) / MAP_COL5 (default 1): the narrow stream forms of chunk_streams (both 0 = the wide streams,
 # byte-identical to the exports before them)
 NARROW = os.environ.get("MAP_NARROW", "1") == "1"
-COL5 = os.environ.get("MAP_COL5", "0") == "1"
+COL5 = os.environ.get("MAP_COL5", "1") == "1"
 NARROW_USED = False  # set by chunk_streams when it emits 0x6A / 0x6F; reset per block by export_map.
                      # A module flag works because the export is one process (no Pool in export_map / mapcells);
                      # parallelising chunk_packet would need it returned per chunk instead

@@ -80,9 +80,9 @@ MAP_LZ4 = "0"
 MAP_MESHLET = "1"
 # MAP_NARROW: map chunk streams in the narrow forms (V3-8 triangles, V3-8 positions where they fit; tools/mapchunks.py
 # chunk_streams, cell table CELLS_NARROW; on since 2026-11-29, lossless: 26.4 -> 25.6 bytes / triangle on Burg b); MAP_COL5:
-# V4-5 colour on opaque chunks (lossy, waits for Ame's A/B, TECH_DEBT map-51). 0 = wide streams
+# V4-5 colour on opaque chunks (lossy; on since 2026-12-02 after the A/B, TECH_DEBT map-51; 0 = V4-8). 0 = wide streams
 MAP_NARROW = "1"
-MAP_COL5 = "0"
+MAP_COL5 = "1"
 # WORLD_TEX_SHARED: textures two or more blocks of one MSB have go to maptex.bin, read once per map (src/world.c);
 # 0 = every block's maptab holds its own copy
 WORLD_TEX_SHARED = "1"
