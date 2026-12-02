@@ -271,17 +271,25 @@ static int start(int b, int i, const float *f, int wanted)
 {
     Page *p = &tb[b].pg[i];
     void *buf;
+    int must = wanted && within(p, f, CT_MUST_R, CT_WANT_Y);
     /* MS_POOL_TILE first (a region no lite set holes), freeing the held pages outside the want window for a wanted one;
      * then the structural pool above it */
-    while (!(buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_TILE)) && wanted && evict(f))
-        ;
+    buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_TILE);
+    if (!buf && n_orphan && !must)
+        /* COL_TILE_ORPHAN: a turned-off block's reads still hold tile pool blocks that come back once they land
+         * (orphan_pump; the blocking cancel had freed them by now). Wait for them, not counted as a refusal: evicting
+         * the keep ring or spilling into the structural pool would only make up for room that is on its way back. The
+         * floor under the feet (must) does not wait */
+        return 0;
+    while (!buf && wanted && evict(f))
+        buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_TILE);
     if (!buf && !(buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_STRUCT))) {
         /* The floor comes before the scenery: a wanted page within CT_MUST_R of the feet that finds no room in either
          * takes map item pages (mapstream_alloc clears the cheapest window). A 66 KB tile under the Taurus tower spawn
          * needs two pool pages in a row; with the (then mixed) pool in holes it was refused for good, the player was
          * held for it, the hold's loading screen ended without it and held again: a warp / hold loop (iso_burg_taurus
          * on the ISO, 1 run in ~6, 2026-11-11). */
-        if (wanted && within(p, f, CT_MUST_R, CT_WANT_Y) && (buf = mapstream_alloc(gran(p->bytes), f))) {
+        if (must && (buf = mapstream_alloc(gran(p->bytes), f))) {
             coltile_stats.must++;
             printf("coltile: block %d page %d (%u bytes) took map room: none in the tile region or structural pool (%u "
                    "times)\n", b, i, p->bytes, coltile_stats.must);
