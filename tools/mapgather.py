@@ -969,9 +969,12 @@ def gather(game, map_id):
                     pick = back["E"].sum(1) + back["S"].sum(1) > hdr["E"].sum(1) + hdr["S"].sum(1)
                     if pick.any():
                         hdr = {k: np.where(pick[:, None], back[k], v) for k, v in hdr.items()}
-                # [M] materials blend a second diffuse by vertex alpha; the PS2 draws the first only, so the vertex
-                # colour carries the blend: DSR's output for the blended mean colour / the first texture's mean
-                alb2 = albedo(m["diffuse2"]) if "[M]" in m["mtd"] and m.get("diffuse2") in dds else None
+                # [M] and [ML] (with a lightmap) materials, the map MTDs with a FRPG_Phn_*Mul* shader, blend a second
+                # diffuse by vertex alpha (FRPG_Phn_*Mul*.fpo: first + (second - first) x alpha); the PS2 draws the
+                # first only, so the vertex colour carries the blend: DSR's output for the blended mean colour / the
+                # first texture's mean
+                multi = "[M]" in m["mtd"] or "[ML]" in m["mtd"]
+                alb2 = albedo(m["diffuse2"]) if multi and m.get("diffuse2") in dds else None
                 pending.append((wrgb, hdr, wcol, alb, alb2, tone_of[pi], npd))
             if lit and not water:  # tone mapped below; alpha 0x80
                 wa = [0x80] * len(wn)
