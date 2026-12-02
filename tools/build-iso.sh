@@ -149,6 +149,7 @@ else
     [ -t 0 ] && [ -t 1 ] && RUN+=(-it)
     rm -f "$BUILD/proto.iso"
     [ -n "$SYMS" ] && RUN+=(-e ISO_SYMS=1)
+    [ -n "${ISO_PAD_MB:-}" ] && RUN+=(-e "ISO_PAD_MB=$ISO_PAD_MB")  # (the native path inherits it)
     # GPU occlusion bakes: a glibc side container with the GPU runs them (tools/pvs_gpu_server.py), handed over through
     # BUILD/pvs-gpu; without a GPU, or when anything here fails, every bake runs in the build container on the CPU
     GPU_CT=

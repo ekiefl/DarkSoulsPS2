@@ -198,6 +198,8 @@ def write_iso(entries, out, volid="DSRPS2", t=None, media="dvd", dual=False, cop
         raise ValueError(f"ISO_PAD_MB: negative ({lead} sectors)")
     if lead and dual:
         raise ValueError("ISO_PAD_MB: single-layer images only (the layer plan runs without the pad)")
+    if lead and media == "cd":  # (the size check below is a DVD-5's; a CD holds far less)
+        raise ValueError("ISO_PAD_MB: DVD images only (ISO_MEDIA=cd)")
     lba += lead
     l1 = None
     for f in files:
@@ -412,7 +414,11 @@ def build(elf, data, out, boot_id="DSRP_000.01", media=None, layers=None, layer0
     media = media or os.environ.get("ISO_MEDIA", "dvd")
     layers = layers or (int(os.environ["ISO_LAYERS"]) if os.environ.get("ISO_LAYERS") else None)
     layer0_mb = layer0_mb or (float(os.environ["ISO_LAYER0_MB"]) if os.environ.get("ISO_LAYER0_MB") else None)
-    lead = int(float(os.environ.get("ISO_PAD_MB", "0")) * 512)  # sectors before the first file (write_iso checks it)
+    pad_mb = os.environ.get("ISO_PAD_MB")  # empty = unset, as ISO_LAYERS / ISO_LAYER0_MB
+    try:
+        lead = int(float(pad_mb) * 512) if pad_mb else 0  # sectors before the first file (write_iso checks it)
+    except (ValueError, OverflowError):  # (inf: OverflowError; nan: ValueError)
+        raise ValueError(f"ISO_PAD_MB={pad_mb!r}: not a number of MB") from None
     if layer0_mb:
         layers = 2
     order, copies, dual, rep = plan(data, layers, int(layer0_mb * 512) if layer0_mb else None)
@@ -429,7 +435,7 @@ def build(elf, data, out, boot_id="DSRP_000.01", media=None, layers=None, layer0
     size, where, l1 = write_iso(entries, out, media=media, dual=dual, copies=copy_paths, lead=lead)
     if lead:
         first = where["SYSTEM.CNF"][0]  # the first file
-        log(f"pad: {lead >> 9} MB before the files: data from LSN {first}, CAV speed factor "
+        log(f"pad: {lead / 512:g} MB before the files: data from LSN {first}, CAV speed factor "
             f"{0.4 + 0.6 * first / DVD5_SECTORS:.2f}-{0.4 + 0.6 * (size // SECTOR) / DVD5_SECTORS:.2f} of 4x")
     first1 = next((e[0] for e in entries if e[2] == 1), None)
     brk = l1 if dual else where[first1][0] if first1 else 0
