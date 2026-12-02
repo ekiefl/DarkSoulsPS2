@@ -659,7 +659,11 @@ def gather(game, map_id):
         return True
     # walkable space for the sky test: navmesh vertices on a 10 m grid (sky threshold 500 m, so the error is moot)
     nav_tree = np.unique(np.round(np.array(nav_pts) / 10), axis=0) * 10 if nav_pts else None
-    sky_tree = np.unique(np.round(np.array(sky_pts) / 10), axis=0) * 10 if sky_pts else None
+    # the sky test's walkable space: the whole MSB's for a world block (its cells cut everything that is not sky, and
+    # another block draws what lies in its cells); an area with a radius keeps its own (its sky layer is kept whole
+    # while map_radius drops the rest: a mesh far from its region but near another part of the MSB would be lost)
+    sky_tree = np.unique(np.round(np.array(sky_pts) / 10), axis=0) * 10 \
+        if sky_pts and area_mod.config(map_id).get("cells") else nav_tree
     tone = tone_rows.get(main_light, tone_rows[min(tone_rows)])  # rows are per block like the light rows
     fx_gain = tone["grayKeyValue"] / tone["maxAdapredLum"]
     # DSR's light model (tools/dsr_light.py): light probes by collision part, tone map + tone correction per part's
@@ -807,12 +811,12 @@ def gather(game, map_id):
             if part["type"] == 0 and m["verts"]["pos"]:
                 xfm = xf_part(part, F, m)  # once per mesh (was once per vertex: 1.9M placements in Burg)
                 sky_pos = xfm.many(_vert_np(m["verts"]["pos"]))
-                # sky = far from the whole MSB's walkable space, not only this block's: m15_01's rooftop blocks
+                # sky = far from the whole MSB's walkable space (world blocks), not only this block's: m15_01's rooftop blocks
                 # classed the Darkmoon tomb corridor (m3511B1, 500+ m from their floors) as sky and pinned 1.6-5.2 MB
                 # of it (TECH_DEBT map-55). Painted background cards ("_bg_" diffuse: m15_bg_bourg / m15_bg_forest)
                 # far from this block's own floor stay sky.
                 sky = is_sky(m["mtd"], sky_pos, sky_tree) or \
-                    ("_bg_" in (m["diffuse"] or "") and is_sky(m["mtd"], sky_pos, nav_tree))
+                    ("_bg_" in (m["diffuse"] or "").lower() and is_sky(m["mtd"], sky_pos, nav_tree))
             else:
                 sky = False
             sky_slot = 0
