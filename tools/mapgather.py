@@ -319,8 +319,9 @@ def water_rgba(mp):
 
 def is_sky(mtd, pts, nav_tree):
     """Sky / background layer: a sky or cloud material (A10_Sky[Dn]_LS, A10_02_m9000_Sky, A10_cloud[DB]_Alp, ...), or
-    a mesh entirely farther than SKY_DIST from the area's walkable navmesh (Firelink's m9000 ground ring, Undead
-    Burg's m8000B1). Was: > SKY_DIST from the spawn, which only works when the spawn is central (TECH_DEBT build-6)."""
+    a mesh entirely farther than SKY_DIST from the walkable navmesh in nav_tree (Firelink's m9000 ground ring, Undead
+    Burg's m8000B1). Was: > SKY_DIST from the spawn, which only works when the spawn is central (TECH_DEBT build-6).
+    gather() passes the whole MSB's navmesh, not the block's (TECH_DEBT map-55)."""
     if material.sky_mtd(mtd):
         return True
     if nav_tree is None or not len(pts):
@@ -632,7 +633,8 @@ def gather(game, map_id):
     mapchunks.DG.area = drawgroups.area_group(game, map_id)
     in_map = area_mod.map_region(M, map_id)  # map_radius around the spawn, or a world block's cells (tools/area.py)
     map_r = in_map is not None
-    nav_pts = navmesh_points(game, map_id, M, keep)
+    sky_pts = navmesh_points(game, map_id, M, lambda x, y, z: True)  # the whole MSB's: the sky test's walkable space
+    nav_pts = [q for q in sky_pts if keep(*q)]
     souls.VERT_NP = _VERT_NP  # filled as souls.flver parses (the values np.array gives from the lists), until the end
     souls.VERT_ROWS = souls.FLVER_NP and os.environ.get("VERT_ROWS", "1") == "1"  # FLVER attributes as souls.Rows
     MX = mapx_native.lib()  # tools/mapx (C): thin_foliage + is_canopy; MAPX=0 runs the Python code below
@@ -657,6 +659,11 @@ def gather(game, map_id):
         return True
     # walkable space for the sky test: navmesh vertices on a 10 m grid (sky threshold 500 m, so the error is moot)
     nav_tree = np.unique(np.round(np.array(nav_pts) / 10), axis=0) * 10 if nav_pts else None
+    # the sky test's walkable space: the whole MSB's for a world block (its cells cut everything that is not sky, and
+    # another block draws what lies in its cells); an area with a radius keeps its own (its sky layer is kept whole
+    # while map_radius drops the rest: a mesh far from its region but near another part of the MSB would be lost)
+    sky_tree = np.unique(np.round(np.array(sky_pts) / 10), axis=0) * 10 \
+        if sky_pts and area_mod.config(map_id).get("cells") else nav_tree
     tone = tone_rows.get(main_light, tone_rows[min(tone_rows)])  # rows are per block like the light rows
     fx_gain = tone["grayKeyValue"] / tone["maxAdapredLum"]
     # DSR's light model (tools/dsr_light.py): light probes by collision part, tone map + tone correction per part's
@@ -803,7 +810,13 @@ def gather(game, map_id):
                 m = rigid_mesh(F, m, bind)
             if part["type"] == 0 and m["verts"]["pos"]:
                 xfm = xf_part(part, F, m)  # once per mesh (was once per vertex: 1.9M placements in Burg)
-                sky = is_sky(m["mtd"], xfm.many(_vert_np(m["verts"]["pos"])), nav_tree)
+                sky_pos = xfm.many(_vert_np(m["verts"]["pos"]))
+                # sky = far from the whole MSB's walkable space (world blocks), not only this block's: m15_01's rooftop blocks
+                # classed the Darkmoon tomb corridor (m3511B1, 500+ m from their floors) as sky and pinned 1.6-5.2 MB
+                # of it (TECH_DEBT map-55). Painted background cards ("_bg_" diffuse: m15_bg_bourg / m15_bg_forest)
+                # far from this block's own floor stay sky.
+                sky = is_sky(m["mtd"], sky_pos, sky_tree) or \
+                    ("_bg_" in (m["diffuse"] or "").lower() and is_sky(m["mtd"], sky_pos, nav_tree))
             else:
                 sky = False
             sky_slot = 0
