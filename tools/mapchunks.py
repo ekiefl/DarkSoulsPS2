@@ -108,10 +108,10 @@ def chunk_streams(ntri, pos, st, col, nv=0, idx=None, opaque=False, st8=False):
 # other indexed PS2 renderers. Undead Burg west: 1.61 distinct corners per triangle, 45 -> ~28 bytes per triangle.
 # INDEXED=0: lists as before (A/B)
 INDEXED = os.environ.get("INDEXED", "1") == "1"
-# MAP_NARROW (default 1) / MAP_COL5 (default 0): the narrow stream forms of chunk_streams (both 0 = the wide streams,
+# MAP_NARROW (default 1) / MAP_COL5 (default 1): the narrow stream forms of chunk_streams (both 0 = the wide streams,
 # byte-identical to the exports before them)
 NARROW = os.environ.get("MAP_NARROW", "1") == "1"
-COL5 = os.environ.get("MAP_COL5", "0") == "1"
+COL5 = os.environ.get("MAP_COL5", "1") == "1"
 # MAP_ST8 (default 1): texture coordinates as V2-8 in VIF offset mode (st_narrow, after st8_round has rounded them to
 # within MAP_ST8_TEXEL texels of the finest texture level drawn; 0 = no rounding: only chunks that already fit).
 # MAP_ST8=0: the streams and values of before, byte for byte. MAP_ST8_ROUND_ONLY=1 (debug): the rounding without the
