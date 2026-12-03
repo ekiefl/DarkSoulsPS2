@@ -11,7 +11,8 @@
 # Writer (2026-11-08, budget doc proposal 3): tools/iso9660.py by default, which plans the layers (boot packs and the
 # boot block's walk-connected region on layer 0, other regions on layer 1, a region never across the break: the build
 # fails), starts every file on a 32 KB ECC block, writes DSRLAYER.BIN for dsrsnd and makes the image a DVD for PCSX2
-# (a 64 KB root directory). ISO_MEDIA=cd / ISO_LAYERS=2 / ISO_LAYER0_MB=N: see iso9660.py build().
+# (a 64 KB root directory). ISO_MEDIA=cd / ISO_LAYERS=2 / ISO_LAYER0_MB=N: see iso9660.py build(). ISO_PAD_MB=N: N MB of
+# empty sectors before the files, the data at the disc's outer edge where a CAV drive reads up to 2.5x faster (iso9660.py).
 # ISO_WRITER=xorriso: the old xorriso image (one layer, CD in PCSX2, sort weights below), the fallback.
 # xorriso: XORRISO, else the one on PATH, else a user-local install in ~/tools/xorriso.
 set -e
@@ -29,6 +30,9 @@ iso_name() {  # one path component -> ISO9660 level 1 name (same rule as pack.c)
 }
 printf 'BOOT2 = cdrom0:\\%s;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n' "$ID" > "$STAGE/SYSTEM.CNF"
 if [ -n "$NOSTRIP" ]; then cp "$ELF" "$STAGE/$ID"; else "$STRIP" --strip-all -o "$STAGE/$ID" "$ELF"; fi
+if [ "${ISO_WRITER:-}" = xorriso ] && [ -n "${ISO_PAD_MB:-}" ]; then
+    echo "ps2-iso.sh: ISO_PAD_MB needs the default writer (tools/iso9660.py), not ISO_WRITER=xorriso" >&2; exit 1
+fi
 if [ "${ISO_WRITER:-}" != xorriso ]; then
     rm -f "$OUT"
     python3 -I "$(dirname "$(realpath "$0")")/iso9660.py" "$STAGE/$ID" "$DATA" "$OUT" "$ID" || exit 1
