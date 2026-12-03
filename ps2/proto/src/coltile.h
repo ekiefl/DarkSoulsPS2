@@ -11,6 +11,11 @@
 #ifndef COL_TILES
 #define COL_TILES 1  /* 0: collision.bin is read whole with the lite set (the old way), even when paged */
 #endif
+/* COL_TILE_ORPHAN (default on): coltile_off cancels a turned-off block's reads in flight without waiting (each keeps its
+ * pool block until it lands, as mapstream.c's MS_ORPHAN); 0 = it waits for them as before */
+#ifndef COL_TILE_ORPHAN
+#define COL_TILE_ORPHAN 1
+#endif
 
 /* boot: block b's page table (the 16-byte 'CTP1' record + its pages, collision.c ColPage) and the file's origin /
  * scale (DCOL header bytes 16..31). Copies what it needs. 0 = not a page table. */

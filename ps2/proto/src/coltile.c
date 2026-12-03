@@ -179,15 +179,44 @@ static void fly_remove(int j)
     fly[j] = fly[--nfly];
 }
 
+/* COL_TILE_ORPHAN: cancelled reads of a block turned off that were still landing; their pool blocks go back once they
+ * have (orphan_pump, every coltile_step) */
+static struct { int tk; void *buf; unsigned bytes; } orphan[CT_INFLIGHT];
+static int n_orphan;
+static void orphan_pump(void)
+{
+    int r;
+    for (int i = 0; i < n_orphan; i++)
+        if (pack_req_done(orphan[i].tk, &r)) {
+            mapstream_free(orphan[i].buf, gran(orphan[i].bytes));
+            coltile_stats.in_kb -= gran(orphan[i].bytes) >> 10;
+            orphan[i--] = orphan[--n_orphan];
+        }
+}
+
 void coltile_off(int b)
 {
     if (b < 0 || b >= COL_BLOCKS || !tb[b].on)
         return;
+    int left = 0;
     for (int j = nfly - 1; j >= 0; j--)
         if (fly[j].b == b) {
-            pack_req_cancel(tb[b].pg[fly[j].p].tk);  /* returns once nothing more can land in its buffer */
+            Page *p = &tb[b].pg[fly[j].p];
+            /* without waiting: the blocking cancel waits for the read's current page and its seek, 97-448 ms of the world
+             * step at a block's turn-off (ISO world_sprint, block 2 off, 2026-11-28). Such a read keeps its pool block
+             * until it lands */
+            if (!COL_TILE_ORPHAN || n_orphan == CT_INFLIGHT) {
+                pack_req_cancel(p->tk);  /* returns once nothing more can land in its buffer */
+            } else if (!pack_req_cancel_async(p->tk)) {
+                orphan[n_orphan].tk = p->tk, orphan[n_orphan].buf = p->buf, orphan[n_orphan++].bytes = p->bytes;
+                /* (in_kb counts it until orphan_pump frees it) */
+                p->buf = NULL, p->state = P_OUT, p->tk = 0;  /* (not freed below: the orphan has its pool block) */
+                left++;
+            }
             fly_remove(j);
         }
+    if (left)
+        printf("coltile: block %d off: %d reads in flight left to land\n", b, left);
     for (unsigned i = 0; i < tb[b].npg; i++)
         if (tb[b].pg[i].state != P_OUT)
             page_free(b, (int)i);
@@ -242,17 +271,25 @@ static int start(int b, int i, const float *f, int wanted)
 {
     Page *p = &tb[b].pg[i];
     void *buf;
+    int must = wanted && within(p, f, CT_MUST_R, CT_WANT_Y);
     /* MS_POOL_TILE first (a region no lite set holes), freeing the held pages outside the want window for a wanted one;
      * then the structural pool above it */
-    while (!(buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_TILE)) && wanted && evict(f))
-        ;
+    buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_TILE);
+    if (!buf && n_orphan && !must)
+        /* COL_TILE_ORPHAN: a turned-off block's reads still hold tile pool blocks that come back once they land
+         * (orphan_pump; the blocking cancel had freed them by now). Wait for them, not counted as a refusal: evicting
+         * the keep ring or spilling into the structural pool would only make up for room that is on its way back. The
+         * floor under the feet (must) does not wait */
+        return 0;
+    while (!buf && wanted && evict(f))
+        buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_TILE);
     if (!buf && !(buf = mapstream_alloc_pool_small(gran(p->bytes), MS_POOL_STRUCT))) {
         /* The floor comes before the scenery: a wanted page within CT_MUST_R of the feet that finds no room in either
          * takes map item pages (mapstream_alloc clears the cheapest window). A 66 KB tile under the Taurus tower spawn
          * needs two pool pages in a row; with the (then mixed) pool in holes it was refused for good, the player was
          * held for it, the hold's loading screen ended without it and held again: a warp / hold loop (iso_burg_taurus
          * on the ISO, 1 run in ~6, 2026-11-11). */
-        if (wanted && within(p, f, CT_MUST_R, CT_WANT_Y) && (buf = mapstream_alloc(gran(p->bytes), f))) {
+        if (must && (buf = mapstream_alloc(gran(p->bytes), f))) {
             coltile_stats.must++;
             printf("coltile: block %d page %d (%u bytes) took map room: none in the tile region or structural pool (%u "
                    "times)\n", b, i, p->bytes, coltile_stats.must);
@@ -261,7 +298,9 @@ static int start(int b, int i, const float *f, int wanted)
                 if (!coltile_stats.noroom++ || !(coltile_stats.noroom & 63))
                     printf("coltile: no room for block %d page %d (%u bytes), %u KB of tiles in, %d pages (%u refusals)\n",
                            b, i, p->bytes, coltile_stats.in_kb, coltile_stats.pages_in, coltile_stats.noroom);
-                noroom_wait = CT_RETRY_FRAMES;
+                /* an orphan's pool block comes back once it lands (orphan_pump), which evict cannot hasten: ask
+                 * again next frame */
+                noroom_wait = n_orphan ? 0 : CT_RETRY_FRAMES;
             }
             return 0;
         }
@@ -316,6 +355,7 @@ void coltile_step(const float feet[3])
         printf("coltile: %u KB in (%d pages, peak %u KB), %u reads %u KB, %u drops, %u no room, %u failed, %d in flight\n",
                coltile_stats.in_kb, coltile_stats.pages_in, coltile_stats.peak_kb, coltile_stats.reads,
                coltile_stats.read_kb, coltile_stats.drops, coltile_stats.noroom, coltile_stats.failed, nfly);
+    orphan_pump();
     collect();
     for (int b = 0; b < COL_BLOCKS; b++)  /* pages past the keep window go (one still reading goes once it lands) */
         for (unsigned i = 0; tb[b].on && i < tb[b].npg; i++)
